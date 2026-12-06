@@ -439,6 +439,7 @@
       this.sentries = [];
       this.automaton = null;
       this.bridgePath = [];
+      this.bridgeBuild = 0;
       this.particles = [];
       this.ripples = [];
       this.motes = [];
@@ -781,9 +782,13 @@
 
     resetAutomaton() {
       const sp = this.level.startBay.p0;
+      const sx = sp.x + 42;
+      const sy = sp.y;
       this.automaton = {
-        x: sp.x + 42,
-        y: sp.y - AUTOMATON_RADIUS,
+        surfX: sx,
+        surfY: sy,
+        x: sx,
+        y: sy - AUTOMATON_RADIUS,
         vx: 0,
         vy: 0,
         rot: 0,
@@ -1304,10 +1309,11 @@
 
       // Build continuous walkable polyline across the amphitheater & straight laser viaduct!
       this.bridgePath = this.buildWalkablePath(net.gA, net.gB);
+      this.bridgeBuild = 0;
       this.resetAutomaton();
       this.automaton.segIndex = 0;
       this.state = "CROSSING";
-      this.showToast("Laser Viaduct Locked — Automaton Crossing!", "success", 2.0);
+      this.showToast("Laser Viaduct Constructed — Automaton Crossing!", "success", 2.0);
     }
 
     buildWalkablePath(gA, gB) {
@@ -1503,6 +1509,16 @@
 
       // Crossing simulation
       if (this.state === "CROSSING") {
+        if (this.bridgeBuild < 1) {
+          const prev = this.bridgeBuild;
+          this.bridgeBuild = Math.min(1, this.bridgeBuild + dt / 0.22);
+          if (prev < 1 && this.bridgeBuild >= 1) {
+            const gA = this.getNodeGeometry(this.nodes[0]);
+            const gB = this.getNodeGeometry(this.nodes[1]);
+            const mid = lerpPt(gA.prism, gB.prism, 0.5);
+            this.spawnBurst(mid.x, mid.y, PITCH_SCALE[this.nodes[0].pitch].color, 14);
+          }
+        }
         this.updateCrossing(dt);
       }
 
@@ -1513,6 +1529,10 @@
           this.automaton.x += this.automaton.vx * dt;
           this.automaton.y += this.automaton.vy * dt;
           this.automaton.rot += dt * 4;
+          if (!this.automaton.abyssSplash && this.automaton.y + AUTOMATON_RADIUS >= ABYSS_Y) {
+            this.automaton.abyssSplash = true;
+            this.spawnBurst(this.automaton.x, ABYSS_Y, "#ff4d6d", 16);
+          }
         }
         this.failTimer -= dt;
         if (this.failTimer <= 0) {
@@ -1565,38 +1585,47 @@
       while (remaining > 0 && a.segIndex < pts.length - 1) {
         const p0 = pts[a.segIndex];
         const p1 = pts[a.segIndex + 1];
+        if (p0.kind === "laser" && this.bridgeBuild < 1) {
+          break;
+        }
         const segDx = p1.x - p0.x;
         const segDy = p1.y - p0.y;
         const segLen = Math.hypot(segDx, segDy) || 1;
         const ux = segDx / segLen;
         const uy = segDy / segLen;
 
+        // Upward surface normal perpendicular to slope
+        let nx = uy;
+        let ny = -ux;
+        if (ny > 0) {
+          nx = -nx;
+          ny = -ny;
+        }
+
         // Slight slope acceleration/deceleration for authentic rolling feel
         const slopeFactor = clamp(1 + uy * 0.45, 0.72, 1.45);
         const step = remaining * slopeFactor;
 
-        // Track surface contact point directly on segment
-        const surfX = a.x;
-        const surfY = a.y + AUTOMATON_RADIUS;
-        const distLeft = Math.hypot(p1.x - surfX, p1.y - surfY);
-
+        const distLeft = Math.hypot(p1.x - a.surfX, p1.y - a.surfY);
         if (step >= distLeft) {
-          a.x = p1.x;
-          a.y = p1.y - AUTOMATON_RADIUS;
+          a.surfX = p1.x;
+          a.surfY = p1.y;
           a.segIndex++;
           remaining -= distLeft / slopeFactor;
         } else {
-          a.x = surfX + ux * step;
-          a.y = surfY + uy * step - AUTOMATON_RADIUS;
+          a.surfX += ux * step;
+          a.surfY += uy * step;
           remaining = 0;
         }
-        a.rot += (step / AUTOMATON_RADIUS);
+        a.x = a.surfX + nx * AUTOMATON_RADIUS;
+        a.y = a.surfY + ny * AUTOMATON_RADIUS;
+        a.rot += step / AUTOMATON_RADIUS;
 
         // Emit subtle laser trail sparks on laser segments
         if (p0.kind === "laser" && Math.random() < 0.35) {
           this.particles.push({
-            x: a.x,
-            y: a.y + AUTOMATON_RADIUS,
+            x: a.surfX,
+            y: a.surfY,
             vx: (Math.random() - 0.5) * 35,
             vy: -15 - Math.random() * 25,
             life: 0.35,
@@ -2160,23 +2189,51 @@
       const { gA, gB } = net;
       const pitchColor = PITCH_SCALE[this.nodes[0].pitch].color;
 
-      // Solid Laser Viaduct when CROSSING
+      // Solid Laser Viaduct when CROSSING (animates twin-beam crystallization then pulses harmonically)
       if (this.state === "CROSSING" && this.bridgePath.length > 0) {
         ctx.save();
+        const prog = clamp(this.bridgeBuild, 0, 1);
         ctx.strokeStyle = pitchColor;
         ctx.shadowColor = pitchColor;
         ctx.shadowBlur = 22;
         ctx.lineWidth = 8;
-        ctx.beginPath();
-        ctx.moveTo(gA.prism.x, gA.prism.y);
-        ctx.lineTo(gB.prism.x, gB.prism.y);
-        ctx.stroke();
 
-        // Bright white core
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
+        if (prog < 1) {
+          const half = prog * 0.5;
+          const endA = lerpPt(gA.prism, gB.prism, half);
+          const endB = lerpPt(gB.prism, gA.prism, half);
+          ctx.beginPath();
+          ctx.moveTo(gA.prism.x, gA.prism.y);
+          ctx.lineTo(endA.x, endA.y);
+          ctx.moveTo(gB.prism.x, gB.prism.y);
+          ctx.lineTo(endB.x, endB.y);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(gA.prism.x, gA.prism.y);
+          ctx.lineTo(gB.prism.x, gB.prism.y);
+          ctx.stroke();
+
+          // Bright white core + subtle acoustic standing-wave shimmer
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+
+          // Standing harmonic wave nodes along the straight viaduct
+          const waveCount = 24;
+          ctx.beginPath();
+          for (let i = 0; i <= waveCount; i++) {
+            const f = i / waveCount;
+            const pt = lerpPt(gA.prism, gB.prism, f);
+            const amp = Math.sin(f * Math.PI) * 4 * Math.sin(this.time * 14 + f * 18);
+            if (i === 0) ctx.moveTo(pt.x, pt.y + amp);
+            else ctx.lineTo(pt.x, pt.y + amp);
+          }
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
         ctx.restore();
         return;
       }
