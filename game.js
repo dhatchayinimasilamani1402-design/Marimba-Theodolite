@@ -198,7 +198,14 @@
         { x: 640, y: 315, w: 58, h: 90, moveAxis: null }
       ],
       sentries: [
-        { x: 640, y: 455, radius: 135, band: "treble", name: "Treble Owl" }
+        {
+          x: 640,
+          y: 486,
+          radius: 135,
+          band: "treble",
+          name: "Treble Owl",
+          patrol: { type: "walkway_pingpong", minX: 485, maxX: 795, speed: 0.75, phase: 0 }
+        }
       ]
     },
     {
@@ -216,14 +223,28 @@
         { x: 640, y: 405, w: 56, h: 110, moveAxis: null }
       ],
       sentries: [
-        { x: 480, y: 325, radius: 125, band: "treble", name: "Treble Sentry" },
-        { x: 800, y: 325, radius: 125, band: "bass", name: "Bass Sentry" }
+        {
+          x: 480,
+          y: 325,
+          radius: 125,
+          band: "treble",
+          name: "Treble Sentry",
+          patrol: { type: "figure8", ampX: 30, ampY: 12, speed: 0.85, phase: 0 }
+        },
+        {
+          x: 800,
+          y: 325,
+          radius: 125,
+          band: "bass",
+          name: "Bass Sentry",
+          patrol: { type: "figure8", ampX: 30, ampY: 12, speed: 0.85, phase: Math.PI }
+        }
       ]
     },
     {
       id: 5,
       name: "Pendulum Amphitheater",
-      hint: "Route high outside the Full-Band Sentinel's ring, then Strike as the off-beat & moving dampeners clear.",
+      hint: "Route high outside the patrolling Full-Band Sentinel's ring, then Strike as the off-beat & moving dampeners clear.",
       startBay: { p0: { x: 60, y: 420 }, p1: { x: 195, y: 420 } },
       leftTerrace: { p0: { x: 195, y: 420 }, p1: { x: 375, y: 345 } },
       rightTerrace: { p0: { x: 905, y: 345 }, p1: { x: 1085, y: 420 } },
@@ -237,7 +258,14 @@
         { x: 690, y: 278, w: 54, h: 74, moveAxis: "y", amp: 65, speed: 0.62, phase: 0 }
       ],
       sentries: [
-        { x: 640, y: 485, radius: 125, band: "all", name: "Full-Band Sentinel" }
+        {
+          x: 640,
+          y: 492,
+          radius: 125,
+          band: "all",
+          name: "Full-Band Sentinel",
+          patrol: { type: "walkway_pingpong", minX: 490, maxX: 790, speed: 0.85, phase: 0.6 }
+        }
       ]
     },
     {
@@ -257,9 +285,30 @@
         { x: 765, y: 266, w: 52, h: 72, moveAxis: "y", amp: 66, speed: 0.64, phase: 1.1 }
       ],
       sentries: [
-        { x: 640, y: 485, radius: 120, band: "all", name: "Full-Band Sentinel" },
-        { x: 465, y: 315, radius: 125, band: "treble", name: "Treble Owl" },
-        { x: 835, y: 315, radius: 125, band: "bass", name: "Bass Drum Sentry" }
+        {
+          x: 640,
+          y: 492,
+          radius: 120,
+          band: "all",
+          name: "Full-Band Sentinel",
+          patrol: { type: "march_pause", minX: 490, maxX: 790, speed: 0.75, phase: 0 }
+        },
+        {
+          x: 465,
+          y: 315,
+          radius: 125,
+          band: "treble",
+          name: "Treble Owl",
+          patrol: { type: "figure8", ampX: 28, ampY: 10, speed: 0.9, phase: 0 }
+        },
+        {
+          x: 835,
+          y: 315,
+          radius: 125,
+          band: "bass",
+          name: "Bass Drum Sentry",
+          patrol: { type: "figure8", ampX: 28, ampY: 10, speed: 0.9, phase: Math.PI }
+        }
       ]
     }
   ];
@@ -759,10 +808,13 @@
 
       this.sentries = def.sentries.map((s) => ({
         ...s,
+        baseX: s.x,
+        baseY: s.y,
         wakeLevel: 0,
         awake: false,
         pulse: 0
       }));
+      this.updateSentries(0);
 
       this.resetAutomaton();
 
@@ -1405,6 +1457,8 @@
 
       // Update static, moving, and off-beat Acoustic Dampeners
       this.updateDampeners(dt);
+      // Update patrolling sound-sensitive sentries
+      this.updateSentries(dt);
 
       // Decay mallet animations
       for (const n of this.nodes) {
@@ -1577,7 +1631,34 @@
         }
       }
 
-      // Advance along walkable polyline
+      // Live check: did a patrolling Sentry detect the active laser viaduct?
+      if (a.x < gB.prism.x) {
+        for (const s of this.sentries) {
+          const { dist: dSeg } = pointToSegmentDist(s, gA.prism, gB.prism);
+          const triggered = dSeg <= s.radius && doesPitchTriggerSentry(this.nodes[0].pitch, s.band);
+          if (triggered) {
+            s.wakeLevel = Math.min(1, s.wakeLevel + dt * 2.4);
+            if (s.wakeLevel >= 0.45) {
+              s.awake = true;
+              s.wakeLevel = 1.0;
+              s.pulse = 1.0;
+              this.ripples.push({ x: s.x, y: s.y, r: 12, maxR: s.radius * 1.25, color: "#ff4d6d", alpha: 0.95 });
+              this.audio.playSentryAlarm();
+              this.bridgePath = [];
+              a.freefall = true;
+              a.vx = 45;
+              a.vy = -50;
+              this.state = "FAIL";
+              this.failTimer = 1.35;
+              this.failMessage = `${s.name} heard the viaduct and awakened!`;
+              this.showToast(this.failMessage, "error", 2.5);
+              return;
+            }
+          } else {
+            s.wakeLevel = Math.max(0, s.wakeLevel - dt * 1.5);
+          }
+        }
+      }
       const pts = this.bridgePath;
       if (a.segIndex >= pts.length - 1) {
         this.completeStage();
@@ -2204,41 +2285,103 @@
       }
     }
 
+    updateSentries(dt) {
+      for (const s of this.sentries) {
+        if (s.pulse > 0) s.pulse = Math.max(0, s.pulse - dt * 1.8);
+        if (s.awake || !s.patrol) continue;
+
+        const p = s.patrol;
+        const theta = this.time * (p.speed || 0.8) + (p.phase || 0);
+        if (p.type === "walkway_pingpong") {
+          const mid = (p.minX + p.maxX) * 0.5;
+          const half = (p.maxX - p.minX) * 0.5;
+          s.x = mid + Math.sin(theta) * half;
+          s.y = s.baseY;
+        } else if (p.type === "march_pause") {
+          // Brisk Central Walkway patrol that pauses briefly at both ends and midpoint to listen
+          const mid = (p.minX + p.maxX) * 0.5;
+          const half = (p.maxX - p.minX) * 0.5;
+          const eased = clamp(Math.sin(theta) * 1.35, -1, 1);
+          s.x = mid + eased * half;
+          s.y = s.baseY;
+        } else if (p.type === "figure8") {
+          s.x = s.baseX + Math.sin(theta) * (p.ampX || 28);
+          s.y = s.baseY + Math.sin(theta * 2) * (p.ampY || 10);
+        }
+      }
+    }
+
     drawSentries(ctx) {
       const net = this.evaluateNetwork();
       for (const s of this.sentries) {
         const warned = net.triggeredSentries.includes(s);
         const bandColor = s.band === "treble" ? "#ff8c6b" : s.band === "bass" ? "#6ba4ff" : "#ff4d6d";
+        const alertActive = warned || s.awake || s.wakeLevel > 0.05;
 
         ctx.save();
+        // Central Walkway patrol rail for walkway-patrolling sentries
+        if (s.patrol && (s.patrol.type === "walkway_pingpong" || s.patrol.type === "march_pause")) {
+          ctx.strokeStyle = "rgba(212, 168, 79, 0.35)";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(s.patrol.minX, 522);
+          ctx.lineTo(s.patrol.maxX, 522);
+          ctx.stroke();
+
+          ctx.fillStyle = "#5c4a2d";
+          ctx.beginPath();
+          ctx.arc(s.x - 8, 522, 3.5, 0, Math.PI * 2);
+          ctx.arc(s.x + 8, 522, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
         // Listening radius ring
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
-        ctx.fillStyle = warned || s.awake
-          ? "rgba(255, 77, 109, 0.14)"
+        ctx.fillStyle = alertActive
+          ? "rgba(255, 77, 109, 0.15)"
           : "rgba(255, 255, 255, 0.03)";
         ctx.fill();
         ctx.setLineDash([6, 6]);
-        ctx.strokeStyle = warned || s.awake ? "#ff4d6d" : bandColor;
-        ctx.lineWidth = warned || s.awake ? 2.5 : 1.5;
-        ctx.globalAlpha = warned || s.awake ? 0.9 : 0.45;
+        ctx.strokeStyle = alertActive ? "#ff4d6d" : bandColor;
+        ctx.lineWidth = alertActive ? 2.5 : 1.5;
+        ctx.globalAlpha = alertActive ? 0.92 : 0.48;
         ctx.stroke();
         ctx.setLineDash([]);
+
+        // Expanding inner acoustic listening sweep inside radius
+        const sweepR = ((this.time * 42 + (s.baseX % 60)) % s.radius);
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, sweepR, 0, Math.PI * 2);
+        ctx.strokeStyle = alertActive ? "#ff4d6d" : bandColor;
+        ctx.globalAlpha = (1 - sweepR / s.radius) * (alertActive ? 0.45 : 0.22);
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
         ctx.globalAlpha = 1;
 
         // Sentry body (stone/brass owl-bell)
         ctx.fillStyle = s.awake ? "#4a1928" : "#252636";
-        ctx.strokeStyle = s.awake ? "#ff4d6d" : bandColor;
+        ctx.strokeStyle = alertActive ? "#ff4d6d" : bandColor;
         ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.arc(s.x, s.y, 20, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
+        // Radial wake/alert meter arc around sentry
+        if (alertActive) {
+          const meter = s.awake ? 1 : warned ? 0.65 : s.wakeLevel;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, 24, -Math.PI / 2, -Math.PI / 2 + meter * Math.PI * 2);
+          ctx.strokeStyle = "#ff4d6d";
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+
         // Eyes: closed sleepy crescent vs wide awake crimson
         ctx.strokeStyle = s.awake ? "#ff8fa3" : "#d4a84f";
         ctx.lineWidth = 2.2;
-        if (s.awake || warned) {
+        if (alertActive) {
           ctx.fillStyle = "#ff4d6d";
           ctx.beginPath();
           ctx.arc(s.x - 6, s.y - 2, 3.5, 0, Math.PI * 2);
@@ -2253,12 +2396,28 @@
           ctx.stroke();
         }
 
+        // Alert badge above sentry when threatened or awakened
+        if (s.awake || warned || s.wakeLevel > 0.05) {
+          const alertText = s.awake ? "⚠ AWAKENED!" : "⚠ SOUND ALERT";
+          ctx.fillStyle = "rgba(42, 10, 20, 0.9)";
+          ctx.strokeStyle = "#ff4d6d";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(s.x - 42, s.y - 44, 84, 16, 8);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#ffb3c1";
+          ctx.font = "bold 9px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(alertText, s.x, s.y - 33);
+        }
+
         // Band Label
         const label = s.band === "treble" ? "TREBLE (G4–C5)" : s.band === "bass" ? "BASS (C4–E4)" : "ALL-BAND";
-        ctx.fillStyle = warned || s.awake ? "#ff8fa3" : bandColor;
+        ctx.fillStyle = alertActive ? "#ff8fa3" : bandColor;
         ctx.font = "bold 10px sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText(label, s.x, s.y + 34);
+        ctx.fillText(label, s.x, s.y + 35);
         ctx.restore();
       }
     }
