@@ -329,42 +329,62 @@
     },
     {
       id: 6,
-      name: "Grand Percussion Finale",
-      difficulty: "Master",
-      hint: "Route high, lock both mallets to F4, and Strike when both off-beat & pendulum dampeners open.",
-      startBay: { p0: { x: 55, y: 330 }, p1: { x: 185, y: 330 } },
-      leftTerrace: { p0: { x: 185, y: 330 }, p1: { x: 375, y: 415 } },
-      rightTerrace: { p0: { x: 905, y: 415 }, p1: { x: 1095, y: 330 } },
-      goalBay: { p0: { x: 1095, y: 330 }, p1: { x: 1225, y: 330 } },
-      goalX: 1160,
-      nodeA: { t: 0.72, angleDeg: -18, pitch: 7 },
-      nodeB: { t: 0.28, angleDeg: 20, pitch: 0 },
+      name: "Grand Amphitheater",
+      difficulty: "Very Hard",
+      alignToleranceDeg: 1.15,
+      requiredPitch: 3,
+      grandAmphitheater: true,
+      objective: "Complete the final laser network while avoiding every hazard.",
+      hint: "Calibrate both networks to F4 (349.2 Hz), align (±1.15°) with T1 & T2, and Strike when pendulums & off-beat clear.",
+      startBay: { p0: { x: 45, y: 325 }, p1: { x: 165, y: 325 } },
+      leftTerrace: { p0: { x: 165, y: 325 }, p1: { x: 315, y: 420 } },
+      midPlatform: { p0: { x: 575, y: 375 }, p1: { x: 705, y: 375 } },
+      rightTerrace: { p0: { x: 965, y: 420 }, p1: { x: 1115, y: 325 } },
+      goalBay: { p0: { x: 1115, y: 325 }, p1: { x: 1235, y: 325 } },
+      goalX: 1180,
+      relayPoints: [
+        { x: 575, y: 365, label: "T1", isTheodolite: true },
+        { x: 705, y: 365, label: "T2", isTheodolite: true }
+      ],
+      nodeA: { t: 0.78, angleDeg: -20, pitch: 7 },
+      nodeB: { t: 0.22, angleDeg: 22, pitch: 0 },
       dampeners: [
-        { x: 525, y: 420, w: 52, h: 100, moveAxis: null },
-        { x: 565, y: 325, w: 46, h: 68, moveAxis: null, pulseCycle: 9.817, pulseDuty: 0.32, pulseOffset: 0.175 },
-        { x: 765, y: 266, w: 52, h: 72, moveAxis: "y", amp: 66, speed: 0.64, phase: 1.1 }
+        { x: 400, y: 435, w: 46, h: 88, moveAxis: null },
+        { x: 880, y: 435, w: 46, h: 88, moveAxis: null },
+        { x: 420, y: 295, w: 42, h: 58, moveAxis: "y", amp: 62, speed: 0.60, phase: 0 },
+        {
+          x: 815,
+          y: 357,
+          w: 42,
+          h: 58,
+          moveAxis: null,
+          pulseCycle: 10.472,
+          pulseWindows: [[0.0, 0.15], [0.25, 0.40]],
+          pulseOffset: 0.0
+        },
+        { x: 925, y: 290, w: 42, h: 58, moveAxis: "y", amp: 62, speed: 0.60, phase: 0.18 }
       ],
       sentries: [
         {
           x: 640,
-          y: 492,
-          radius: 120,
+          y: 500,
+          radius: 112,
           band: "all",
           name: "Full-Band Sentinel",
-          patrol: { type: "march_pause", minX: 490, maxX: 790, speed: 0.75, phase: 0 }
+          patrol: { type: "march_pause", minX: 485, maxX: 795, speed: 0.78, phase: 0 }
         },
         {
-          x: 465,
-          y: 315,
-          radius: 125,
+          x: 470,
+          y: 325,
+          radius: 120,
           band: "treble",
           name: "Treble Owl",
           patrol: { type: "figure8", ampX: 28, ampY: 10, speed: 0.9, phase: 0 }
         },
         {
-          x: 835,
-          y: 315,
-          radius: 125,
+          x: 845,
+          y: 325,
+          radius: 120,
           band: "bass",
           name: "Bass Drum Sentry",
           patrol: { type: "figure8", ampX: 28, ampY: 10, speed: 0.9, phase: Math.PI }
@@ -1056,9 +1076,15 @@
       const gA = this.getNodeGeometry(this.nodes[0]);
       const gB = this.getNodeGeometry(this.nodes[1]);
       const relays = (this.level && this.level.relayPoints) || [];
+      const hasMid = !!(this.level && this.level.midPlatform && relays.length >= 2);
       const aimTargetA = relays.length > 0 ? relays[0] : gB.prism;
       const aimTargetB = relays.length > 0 ? relays[relays.length - 1] : gA.prism;
       const bridgeNodes = [gA.prism, ...relays, gB.prism];
+
+      // Build active laser viaduct segments (when midPlatform is present, T1->T2 is stone deck)
+      const laserSegments = hasMid
+        ? [[gA.prism, relays[0]], [relays[relays.length - 1], gB.prism]]
+        : bridgeNodes.slice(0, -1).map((p, idx) => [p, bridgeNodes[idx + 1]]);
 
       const targetAngleA = (Math.atan2(aimTargetA.y - gA.prism.y, aimTargetA.x - gA.prism.x) * 180) / Math.PI;
       const targetAngleB = (Math.atan2(aimTargetB.y - gB.prism.y, gB.prism.x - aimTargetB.x) * 180) / Math.PI;
@@ -1072,13 +1098,13 @@
       const sightAOk = errA <= tolDeg;
       const sightBOk = errB <= tolDeg;
       const pitchMatch = this.nodes[0].pitch === this.nodes[1].pitch;
+      const reqPitch = this.level ? this.level.requiredPitch : undefined;
+      const pitchCalibrated = pitchMatch && (reqPitch === undefined || this.nodes[0].pitch === reqPitch);
 
       let spanDist = 0;
       let maxAbsSlope = 0;
       let slopeDeg = 0;
-      for (let i = 0; i < bridgeNodes.length - 1; i++) {
-        const p0 = bridgeNodes[i];
-        const p1 = bridgeNodes[i + 1];
+      for (const [p0, p1] of laserSegments) {
         spanDist += dist(p0, p1);
         const segSlope = (Math.atan2(p1.y - p0.y, p1.x - p0.x) * 180) / Math.PI;
         if (Math.abs(segSlope) >= maxAbsSlope) {
@@ -1091,13 +1117,12 @@
       const freqB = PITCH_SCALE[this.nodes[1].pitch].freq;
       const freqDiffHz = Math.abs(freqA - freqB);
 
-      // Check active dampener obstruction along every bridge segment
+      // Check active dampener obstruction along every active laser viaduct segment
       let blockedBy = null;
       let earliestT = 2;
       let blockedSegIdx = 0;
-      for (let i = 0; i < bridgeNodes.length - 1; i++) {
-        const p0 = bridgeNodes[i];
-        const p1 = bridgeNodes[i + 1];
+      for (let i = 0; i < laserSegments.length; i++) {
+        const [p0, p1] = laserSegments[i];
         for (const d of this.dampeners) {
           if (!d.active) continue;
           const hitT = segmentIntersectsRect(p0, p1, d);
@@ -1109,12 +1134,12 @@
         }
       }
 
-      // Check sentry overlap across every laser viaduct segment
+      // Check sentry overlap across every active laser viaduct segment
       const triggeredSentries = [];
       for (const s of this.sentries) {
         let insideRing = false;
-        for (let i = 0; i < bridgeNodes.length - 1; i++) {
-          const { dist: dSeg } = pointToSegmentDist(s, bridgeNodes[i], bridgeNodes[i + 1]);
+        for (const [p0, p1] of laserSegments) {
+          const { dist: dSeg } = pointToSegmentDist(s, p0, p1);
           if (dSeg <= s.radius) {
             insideRing = true;
             break;
@@ -1130,7 +1155,7 @@
       }
 
       const pathClear = !blockedBy;
-      const fullyLocked = sightAOk && sightBOk && pitchMatch && pathClear;
+      const fullyLocked = sightAOk && sightBOk && pitchCalibrated && pathClear;
 
       return {
         gA,
@@ -1138,6 +1163,8 @@
         aimTargetA,
         aimTargetB,
         bridgeNodes,
+        laserSegments,
+        hasMid,
         targetAngleA,
         targetAngleB,
         signedErrA,
@@ -1150,6 +1177,7 @@
         sightAOk,
         sightBOk,
         pitchMatch,
+        pitchCalibrated,
         blockedBy,
         blockedSegIdx,
         earliestT,
@@ -1435,11 +1463,17 @@
         return;
       }
 
+      if (!net.pitchCalibrated) {
+        this.audio.playMarimbaNote(PITCH_SCALE[this.nodes[0].pitch].freq, 0.16, 0.35);
+        const reqName = PITCH_SCALE[this.level.requiredPitch].name;
+        this.showToast(`Advanced calibration required — tune both mallets to ${reqName}!`, "error");
+        return;
+      }
+
       if (net.blockedBy) {
         this.audio.playDampenerThud();
         net.blockedBy.hitFlash = 1.0;
-        const p0 = net.bridgeNodes[net.blockedSegIdx];
-        const p1 = net.bridgeNodes[net.blockedSegIdx + 1];
+        const [p0, p1] = net.laserSegments[net.blockedSegIdx];
         const hitPt = lerpPt(p0, p1, net.earliestT);
         this.spawnBurst(hitPt.x, hitPt.y, "#9a6bff", 18);
         this.ripples.push({ x: hitPt.x, y: hitPt.y, r: 8, maxR: 75, color: "#9a6bff", alpha: 0.85 });
@@ -1496,8 +1530,16 @@
         pts.push(rampStartA);
       }
       pts.push({ ...gA.prism, kind: "laser" });
-      for (const rp of (def.relayPoints || [])) {
-        pts.push({ x: rp.x, y: rp.y, kind: "laser" });
+      const relays = def.relayPoints || [];
+      if (def.midPlatform && relays.length >= 2) {
+        pts.push({ x: relays[0].x, y: relays[0].y, kind: "stone" });
+        pts.push({ x: def.midPlatform.p0.x + 22, y: def.midPlatform.p0.y, kind: "stone" });
+        pts.push({ x: def.midPlatform.p1.x - 22, y: def.midPlatform.p1.y, kind: "stone" });
+        pts.push({ x: relays[1].x, y: relays[1].y, kind: "laser" });
+      } else {
+        for (const rp of relays) {
+          pts.push({ x: rp.x, y: rp.y, kind: "laser" });
+        }
       }
       pts.push({ ...gB.prism, kind: "laser" });
 
@@ -1716,12 +1758,18 @@
       const gA = this.getNodeGeometry(this.nodes[0]);
       const gB = this.getNodeGeometry(this.nodes[1]);
       const relays = this.level.relayPoints || [];
-      const laserNodes = [gA.prism, ...relays, gB.prism];
+      const hasMid = !!(this.level.midPlatform && relays.length >= 2);
+      const laserSegments = hasMid
+        ? [[gA.prism, relays[0]], [relays[1], gB.prism]]
+        : [gA.prism, ...relays, gB.prism].slice(0, -1).map((p, idx, arr) => [p, idx + 1 < arr.length ? arr[idx + 1] : gB.prism]);
+      if (!hasMid) {
+        const bn = [gA.prism, ...relays, gB.prism];
+        laserSegments.length = 0;
+        for (let i = 0; i < bn.length - 1; i++) laserSegments.push([bn[i], bn[i + 1]]);
+      }
 
       if (a.x < gB.prism.x) {
-        for (let i = 0; i < laserNodes.length - 1; i++) {
-          const p0 = laserNodes[i];
-          const p1 = laserNodes[i + 1];
+        for (const [p0, p1] of laserSegments) {
           for (const d of this.dampeners) {
             if (!d.active) continue;
             const hitT = segmentIntersectsRect(p0, p1, d);
@@ -1750,8 +1798,8 @@
         for (const s of this.sentries) {
           let triggered = false;
           if (doesPitchTriggerSentry(this.nodes[0].pitch, s.band)) {
-            for (let i = 0; i < laserNodes.length - 1; i++) {
-              const { dist: dSeg } = pointToSegmentDist(s, laserNodes[i], laserNodes[i + 1]);
+            for (const [p0, p1] of laserSegments) {
+              const { dist: dSeg } = pointToSegmentDist(s, p0, p1);
               if (dSeg <= s.radius) {
                 triggered = true;
                 break;
@@ -1939,7 +1987,7 @@
       const alignOk = net.sightAOk && net.sightBOk;
       const clearOk = net.pathClear && net.triggeredSentries.length === 0;
       this.setChecklistItem(this.ui.chkAlign, alignOk, false);
-      this.setChecklistItem(this.ui.chkPitch, net.pitchMatch, false);
+      this.setChecklistItem(this.ui.chkPitch, net.pitchCalibrated, false);
       this.setChecklistItem(this.ui.chkClear, clearOk && alignOk, !clearOk);
 
       // Theodolite Telemetry & Pitch Calibration Readouts
@@ -1949,9 +1997,13 @@
       this.ui.telemBearing.textContent = `Bearing Δ: A ${net.errA.toFixed(1)}° | B ${net.errB.toFixed(1)}° (±${tolDeg.toFixed(1)}°)`;
       this.ui.telemBearing.classList.toggle("synced", alignOk);
 
-      if (net.pitchMatch) {
+      if (net.pitchCalibrated) {
         this.ui.telemPitch.textContent = `Calibrated: ${noteA.name} (${noteA.freq.toFixed(1)} Hz)`;
         this.ui.telemPitch.classList.add("synced");
+      } else if (net.pitchMatch && this.level && typeof this.level.requiredPitch === "number") {
+        const reqName = PITCH_SCALE[this.level.requiredPitch].name;
+        this.ui.telemPitch.textContent = `Synced ${noteA.name} · Target: ${reqName}`;
+        this.ui.telemPitch.classList.remove("synced");
       } else {
         this.ui.telemPitch.textContent = `Detuned: Δ ${net.freqDiffHz.toFixed(1)} Hz`;
         this.ui.telemPitch.classList.remove("synced");
@@ -2189,6 +2241,36 @@
       // Highlight brass rail grooves on both terraces
       this.drawTerraceRail(ctx, def.leftTerrace, "#4bf2d4");
       this.drawTerraceRail(ctx, def.rightTerrace, "#ffd983");
+
+      // Grand Central Sanctuary Terrace (for Stage 6 twin-viaduct Grand Amphitheater)
+      if (def.midPlatform) {
+        const mp = def.midPlatform;
+        ctx.save();
+        // Stone support column descending to Central Walkway
+        ctx.fillStyle = "#221e2e";
+        ctx.strokeStyle = "rgba(212, 168, 79, 0.35)";
+        ctx.lineWidth = 2;
+        ctx.fillRect(mp.p0.x + 18, mp.p0.y + 18, mp.p1.x - mp.p0.x - 36, 524 - (mp.p0.y + 18));
+        ctx.strokeRect(mp.p0.x + 18, mp.p0.y + 18, mp.p1.x - mp.p0.x - 36, 524 - (mp.p0.y + 18));
+
+        // Sanctuary Terrace Deck
+        const sg = ctx.createLinearGradient(0, mp.p0.y, 0, mp.p0.y + 22);
+        sg.addColorStop(0, "#463e58");
+        sg.addColorStop(1, "#211d2b");
+        ctx.fillStyle = sg;
+        ctx.strokeStyle = "#d4a84f";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(mp.p0.x, mp.p0.y, mp.p1.x - mp.p0.x, 20, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#ffd983";
+        ctx.font = "bold 9px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("GRAND SANCTUARY · F4", (mp.p0.x + mp.p1.x) / 2, mp.p0.y + 13);
+        ctx.restore();
+      }
 
       // Subtle Chasm indicators
       ctx.save();
@@ -2665,7 +2747,7 @@
 
       this.drawRelayPoints(ctx, net);
 
-      // Solid Laser Viaduct when CROSSING (supports both straight and multi-point Twin-Angle viaducts)
+      // Solid Laser Viaduct(s) when CROSSING (supports straight, multi-point, and twin-viaduct networks)
       if (this.state === "CROSSING" && this.bridgePath.length > 0) {
         ctx.save();
         const prog = clamp(this.bridgeBuild, 0, 1);
@@ -2685,21 +2767,20 @@
           ctx.stroke();
         } else {
           ctx.beginPath();
-          ctx.moveTo(bridgeNodes[0].x, bridgeNodes[0].y);
-          for (let i = 1; i < bridgeNodes.length; i++) {
-            ctx.lineTo(bridgeNodes[i].x, bridgeNodes[i].y);
+          for (const [p0, p1] of net.laserSegments) {
+            ctx.moveTo(p0.x, p0.y);
+            ctx.lineTo(p1.x, p1.y);
           }
           ctx.stroke();
 
-          // Bright white core + subtle acoustic standing-wave shimmer per segment
+          // Bright white core + subtle acoustic standing-wave shimmer per laser segment
           ctx.shadowBlur = 0;
           ctx.strokeStyle = "#ffffff";
           ctx.lineWidth = 2.5;
           ctx.stroke();
 
-          for (let s = 0; s < bridgeNodes.length - 1; s++) {
-            const p0 = bridgeNodes[s];
-            const p1 = bridgeNodes[s + 1];
+          for (let s = 0; s < net.laserSegments.length; s++) {
+            const [p0, p1] = net.laserSegments[s];
             const waveCount = 18;
             ctx.beginPath();
             for (let i = 0; i <= waveCount; i++) {
@@ -2844,27 +2925,26 @@
       drawRay(gA.prism, gA.dir, aimTargetA, net.sightAOk ? "#4bf2d4" : "#80d8ff", net.sightAOk);
       drawRay(gB.prism, gB.dir, aimTargetB, net.sightBOk ? "#4bf2d4" : "#ffd983", net.sightBOk);
 
-      // Preview locked span when both nodes are aligned & pitch matched
+      // Preview locked span when both nodes are aligned & pitch calibrated
       if (net.sightAOk && net.sightBOk) {
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(bridgeNodes[0].x, bridgeNodes[0].y);
-        if (net.blockedBy) {
-          for (let i = 1; i <= net.blockedSegIdx; i++) {
-            ctx.lineTo(bridgeNodes[i].x, bridgeNodes[i].y);
+        for (let i = 0; i < net.laserSegments.length; i++) {
+          const [p0, p1] = net.laserSegments[i];
+          if (net.blockedBy && i === net.blockedSegIdx) {
+            const hitPt = lerpPt(p0, p1, net.earliestT);
+            ctx.moveTo(p0.x, p0.y);
+            ctx.lineTo(hitPt.x, hitPt.y);
+            break;
           }
-          const hitPt = lerpPt(bridgeNodes[net.blockedSegIdx], bridgeNodes[net.blockedSegIdx + 1], net.earliestT);
-          ctx.lineTo(hitPt.x, hitPt.y);
-        } else {
-          for (let i = 1; i < bridgeNodes.length; i++) {
-            ctx.lineTo(bridgeNodes[i].x, bridgeNodes[i].y);
-          }
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
         }
         ctx.strokeStyle = net.blockedBy
           ? "#9a6bff"
           : net.triggeredSentries.length > 0
             ? "#ff4d6d"
-            : net.pitchMatch
+            : net.pitchCalibrated
               ? pitchColor
               : "#ffb84d";
         ctx.lineWidth = net.fullyLocked && net.triggeredSentries.length === 0 ? 5 : 3;
@@ -2874,9 +2954,11 @@
 
         // Mid-span collimation lock indicator badge
         if (net.fullyLocked && net.triggeredSentries.length === 0) {
-          const mid = bridgeNodes.length > 2
-            ? { x: bridgeNodes[1].x, y: bridgeNodes[1].y + 26 }
-            : lerpPt(gA.prism, gB.prism, 0.5);
+          const mid = net.hasMid
+            ? { x: 640, y: 342 }
+            : bridgeNodes.length > 2
+              ? { x: bridgeNodes[1].x, y: bridgeNodes[1].y + 26 }
+              : lerpPt(gA.prism, gB.prism, 0.5);
           ctx.setLineDash([]);
           ctx.fillStyle = "rgba(12, 18, 28, 0.88)";
           ctx.strokeStyle = pitchColor;
