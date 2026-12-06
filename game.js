@@ -208,7 +208,7 @@
       nodeA: { t: 0.7, angleDeg: -15, pitch: 6 },
       nodeB: { t: 0.3, angleDeg: -14, pitch: 6 },
       dampeners: [
-        { x: 640, y: 290, w: 58, h: 90, moveAxis: null },
+        { x: 640, y: 276, w: 58, h: 90, moveAxis: null },
         { x: 640, y: 358, w: 40, h: 42, moveAxis: null, pulseCycle: 8.8, pulseDuty: 0.28, pulseOffset: 0.0 }
       ],
       sentries: [
@@ -375,7 +375,7 @@
         },
         {
           x: 470,
-          y: 325,
+          y: 292,
           radius: 120,
           band: "treble",
           name: "Treble Owl",
@@ -383,7 +383,7 @@
         },
         {
           x: 845,
-          y: 325,
+          y: 292,
           radius: 120,
           band: "bass",
           name: "Bass Drum Sentry",
@@ -420,6 +420,12 @@
     const t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq, 0, 1);
     const closest = { x: a.x + t * dx, y: a.y + t * dy };
     return { dist: dist(p, closest), t, closest };
+  }
+
+  function circleIntersectsRect(circle, radius, rect) {
+    const closestX = clamp(circle.x, rect.x - rect.w / 2, rect.x + rect.w / 2);
+    const closestY = clamp(circle.y, rect.y - rect.h / 2, rect.y + rect.h / 2);
+    return dist(circle, { x: closestX, y: closestY }) <= radius;
   }
 
   // Liang-Barsky segment vs AABB intersection; returns hit fraction [0..1] or null
@@ -1072,19 +1078,31 @@
       return { base, prism, dir, tangent, normal, tLen };
     }
 
+    getLaserSegments(gA, gB) {
+      const relays = (this.level && this.level.relayPoints) || [];
+      const hasMid = !!(this.level && this.level.midPlatform && relays.length >= 2);
+      if (hasMid) {
+        return {
+          hasMid: true,
+          bridgeNodes: [gA.prism, ...relays, gB.prism],
+          laserSegments: [[gA.prism, relays[0]], [relays[relays.length - 1], gB.prism]]
+        };
+      }
+      const bridgeNodes = [gA.prism, ...relays, gB.prism];
+      const laserSegments = [];
+      for (let i = 0; i < bridgeNodes.length - 1; i++) {
+        laserSegments.push([bridgeNodes[i], bridgeNodes[i + 1]]);
+      }
+      return { hasMid: false, bridgeNodes, laserSegments };
+    }
+
     evaluateNetwork() {
       const gA = this.getNodeGeometry(this.nodes[0]);
       const gB = this.getNodeGeometry(this.nodes[1]);
       const relays = (this.level && this.level.relayPoints) || [];
-      const hasMid = !!(this.level && this.level.midPlatform && relays.length >= 2);
       const aimTargetA = relays.length > 0 ? relays[0] : gB.prism;
       const aimTargetB = relays.length > 0 ? relays[relays.length - 1] : gA.prism;
-      const bridgeNodes = [gA.prism, ...relays, gB.prism];
-
-      // Build active laser viaduct segments (when midPlatform is present, T1->T2 is stone deck)
-      const laserSegments = hasMid
-        ? [[gA.prism, relays[0]], [relays[relays.length - 1], gB.prism]]
-        : bridgeNodes.slice(0, -1).map((p, idx) => [p, bridgeNodes[idx + 1]]);
+      const { hasMid, bridgeNodes, laserSegments } = this.getLaserSegments(gA, gB);
 
       const targetAngleA = (Math.atan2(aimTargetA.y - gA.prism.y, aimTargetA.x - gA.prism.x) * 180) / Math.PI;
       const targetAngleB = (Math.atan2(aimTargetB.y - gB.prism.y, gB.prism.x - aimTargetB.x) * 180) / Math.PI;
@@ -1489,17 +1507,15 @@
 
       // Check if any Sound-Sensitive Sentry wakes up
       if (net.triggeredSentries.length > 0) {
-        for (const s of net.triggeredSentries) {
-          s.awake = true;
-          s.wakeLevel = 1.0;
-          s.pulse = 1.0;
-          this.ripples.push({ x: s.x, y: s.y, r: 12, maxR: s.radius * 1.25, color: "#ff4d6d", alpha: 0.95 });
+        const s = net.triggeredSentries[0];
+        for (const trig of net.triggeredSentries) {
+          trig.awake = true;
+          trig.wakeLevel = 1.0;
+          trig.pulse = 1.0;
+          this.ripples.push({ x: trig.x, y: trig.y, r: 12, maxR: trig.radius * 1.25, color: "#ff4d6d", alpha: 0.95 });
         }
         this.audio.playSentryAlarm();
-        this.state = "FAIL";
-        this.failTimer = 1.35;
-        this.failMessage = `${net.triggeredSentries[0].name} awakened! Adjust pitch or route clear.`;
-        this.showToast(this.failMessage, "error", 2.6);
+        this.triggerLoseCondition(`${s.name} awakened! Adjust pitch or route clear.`, false);
         return;
       }
 
@@ -1751,23 +1767,70 @@
       }
     }
 
+    triggerLoseCondition(message, freefall = true, vx = 55, vy = -45) {
+      this.bridgePath = [];
+      if (this.automaton && freefall) {
+        this.automaton.freefall = true;
+        this.automaton.vx = vx;
+        this.automaton.vy = vy;
+      }
+      this.state = "FAIL";
+      this.failTimer = 1.35;
+      this.failMessage = message;
+      this.showToast(message, "error", 2.5);
+    }
+
+    checkPlayerObjectCollisions(a) {
+      // Automaton sphere vs active Acoustic Dampeners
+      for (const d of this.dampeners) {
+        if (!d.active) continue;
+        if (circleIntersectsRect(a, AUTOMATON_RADIUS, d)) {
+          d.hitFlash = 1.0;
+          this.spawnBurst(a.x, a.y, "#9a6bff", 18);
+          this.audio.playDampenerThud();
+          this.triggerLoseCondition("Automaton collided with an Acoustic Dampener!", true, -50, -70);
+          return true;
+        }
+      }
+      // Automaton sphere vs Sentry body
+      for (const s of this.sentries) {
+        if (dist(a, s) <= AUTOMATON_RADIUS + 20) {
+          s.awake = true;
+          s.wakeLevel = 1.0;
+          this.ripples.push({ x: s.x, y: s.y, r: 12, maxR: s.radius * 1.2, color: "#ff4d6d", alpha: 0.95 });
+          this.audio.playSentryAlarm();
+          this.triggerLoseCondition(`${s.name} intercepted the Automaton!`, true, -40, -60);
+          return true;
+        }
+      }
+      return false;
+    }
+
+    checkChasmHazard(a) {
+      if (a.y + AUTOMATON_RADIUS >= ABYSS_Y) {
+        this.spawnBurst(a.x, ABYSS_Y, "#ff4d6d", 18);
+        this.audio.playDampenerThud();
+        this.triggerLoseCondition("Automaton plunged into the chasm!", false);
+        return true;
+      }
+      return false;
+    }
+
+    checkWinCondition() {
+      const a = this.automaton;
+      if (!a || this.bridgePath.length === 0) return false;
+      if (this.sentries.some((s) => s.awake)) return false;
+      const goalCrystal = { x: this.level.goalX, y: this.level.goalBay.p0.y - 24 };
+      return a.x >= this.level.goalX || dist(a, goalCrystal) <= AUTOMATON_RADIUS + 18 || a.segIndex >= this.bridgePath.length - 1;
+    }
+
     updateCrossing(dt) {
       const a = this.automaton;
-
-      // Live check: did a moving/off-beat Dampener or patrolling Sentry intercept any active laser segment?
       const gA = this.getNodeGeometry(this.nodes[0]);
       const gB = this.getNodeGeometry(this.nodes[1]);
-      const relays = this.level.relayPoints || [];
-      const hasMid = !!(this.level.midPlatform && relays.length >= 2);
-      const laserSegments = hasMid
-        ? [[gA.prism, relays[0]], [relays[1], gB.prism]]
-        : [gA.prism, ...relays, gB.prism].slice(0, -1).map((p, idx, arr) => [p, idx + 1 < arr.length ? arr[idx + 1] : gB.prism]);
-      if (!hasMid) {
-        const bn = [gA.prism, ...relays, gB.prism];
-        laserSegments.length = 0;
-        for (let i = 0; i < bn.length - 1; i++) laserSegments.push([bn[i], bn[i + 1]]);
-      }
+      const { laserSegments } = this.getLaserSegments(gA, gB);
 
+      // 1. Laser-dampener collision check along active viaducts
       if (a.x < gB.prism.x) {
         for (const [p0, p1] of laserSegments) {
           for (const d of this.dampeners) {
@@ -1779,21 +1842,15 @@
               this.spawnBurst(hitPt.x, hitPt.y, "#9a6bff", 22);
               this.ripples.push({ x: hitPt.x, y: hitPt.y, r: 8, maxR: 80, color: "#c896ff", alpha: 0.9 });
               this.audio.playDampenerThud();
-              this.bridgePath = [];
-              a.freefall = true;
-              a.vx = 60;
-              a.vy = -40;
-              this.state = "FAIL";
-              this.failTimer = 1.35;
               const kind = d.pulseCycle ? "Off-Beat" : d.moveAxis ? "Moving" : "Acoustic";
-              this.showToast(`${kind} Dampener severed the viaduct!`, "error", 2.4);
+              this.triggerLoseCondition(`${kind} Dampener severed the viaduct!`, true, 60, -40);
               return;
             }
           }
         }
       }
 
-      // Live check: did a patrolling Sentry detect the active laser viaduct?
+      // 2. Live Sentry detection along active viaducts
       if (a.x < gB.prism.x) {
         for (const s of this.sentries) {
           let triggered = false;
@@ -1814,14 +1871,7 @@
               s.pulse = 1.0;
               this.ripples.push({ x: s.x, y: s.y, r: 12, maxR: s.radius * 1.25, color: "#ff4d6d", alpha: 0.95 });
               this.audio.playSentryAlarm();
-              this.bridgePath = [];
-              a.freefall = true;
-              a.vx = 45;
-              a.vy = -50;
-              this.state = "FAIL";
-              this.failTimer = 1.35;
-              this.failMessage = `${s.name} heard the viaduct and awakened!`;
-              this.showToast(this.failMessage, "error", 2.5);
+              this.triggerLoseCondition(`${s.name} heard the viaduct and awakened!`, true, 45, -50);
               return;
             }
           } else {
@@ -1829,12 +1879,16 @@
           }
         }
       }
+
+      // 3. Win / level completion check before advancing
       const pts = this.bridgePath;
-      if (a.segIndex >= pts.length - 1) {
+      if (this.checkWinCondition()) {
+        this.updateTraversalProgress(100);
         this.completeStage();
         return;
       }
 
+      // 4. Advance Automaton along stone & laser surface polyline
       let remaining = AUTOMATON_SPEED * dt;
       while (remaining > 0 && a.segIndex < pts.length - 1) {
         const p0 = pts[a.segIndex];
@@ -1890,7 +1944,11 @@
         }
       }
 
-      if (a.x >= this.level.goalX) {
+      // 5. Player-object & chasm hazard checks + win check
+      if (this.checkPlayerObjectCollisions(a)) return;
+      if (this.checkChasmHazard(a)) return;
+
+      if (this.checkWinCondition()) {
         this.updateTraversalProgress(100);
         this.completeStage();
       } else {
