@@ -40,7 +40,11 @@
     constructor() {
       this.ctx = null;
       this.muted = false;
+      this.musicEnabled = true;
       this.volume = 0.8;
+      this.musicTimer = 0;
+      this.musicStep = 0;
+      this.musicPattern = [261.63, 392.00, 293.66, 440.00, 329.63, 392.00, 493.88, 440.00];
     }
 
     ensureContext() {
@@ -54,6 +58,21 @@
         this.ctx.resume().catch(() => {});
       }
       return this.ctx;
+    }
+
+    tickMusic(dt, active) {
+      if (!active || !this.musicEnabled || this.muted || this.volume <= 0.001) return;
+      if (!this.ctx || this.ctx.state !== "running") return;
+      this.musicTimer -= dt;
+      if (this.musicTimer <= 0) {
+        this.musicTimer = 0.52;
+        const freq = this.musicPattern[this.musicStep % this.musicPattern.length];
+        this.playMarimbaNote(freq * 0.5, 0.042, 0.72);
+        if (this.musicStep % 4 === 0) {
+          this.playMarimbaNote(130.81, 0.035, 1.05);
+        }
+        this.musicStep++;
+      }
     }
 
     playMarimbaNote(freq, gainLevel = 0.22, duration = 0.65) {
@@ -89,6 +108,10 @@
       osc2.stop(now + 0.16);
     }
 
+    playNodeSwitch(nodeIdx) {
+      this.playMarimbaNote(nodeIdx === 0 ? 523.25 : 587.33, 0.07, 0.22);
+    }
+
     playLockChime(freq) {
       this.playMarimbaNote(freq, 0.16, 0.5);
       setTimeout(() => this.playMarimbaNote(freq * 1.5, 0.12, 0.55), 70);
@@ -97,23 +120,61 @@
     playViaductStrike(freq) {
       this.playMarimbaNote(freq, 0.28, 1.0);
       setTimeout(() => this.playMarimbaNote(freq * 2, 0.14, 0.8), 45);
-    }
-
-    playDampenerThud() {
+      // Laser beam activation harmonic sweep
       const ctx = this.ensureContext();
       if (!ctx) return;
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = "sine";
-      osc.frequency.setValueAtTime(115, now);
-      osc.frequency.exponentialRampToValueAtTime(48, now + 0.18);
-      g.gain.setValueAtTime(Math.max(0.002, 0.24 * this.volume), now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 2, now + 0.35);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.002, 0.12 * this.volume), now + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
       osc.connect(g);
       g.connect(ctx.destination);
       osc.start(now);
-      osc.stop(now + 0.22);
+      osc.stop(now + 0.45);
+    }
+
+    playDampenerThud() {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(280, now);
+      filter.connect(ctx.destination);
+
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(128, now);
+      osc.frequency.exponentialRampToValueAtTime(44, now + 0.22);
+      g.gain.setValueAtTime(Math.max(0.002, 0.26 * this.volume), now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      osc.connect(g);
+      g.connect(filter);
+      osc.start(now);
+      osc.stop(now + 0.26);
+    }
+
+    playSentryWarning() {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(740, now + 0.12);
+      g.gain.setValueAtTime(Math.max(0.002, 0.08 * this.volume), now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.15);
     }
 
     playSentryAlarm() {
@@ -534,12 +595,13 @@
         return {
           volume: clamp(typeof parsed.volume === "number" ? parsed.volume : 0.8, 0, 1),
           muted: !!parsed.muted,
+          musicEnabled: parsed.musicEnabled !== false,
           prismSnap: parsed.prismSnap !== false,
           showHints: parsed.showHints !== false
         };
       }
     } catch (_) {}
-    return { volume: 0.8, muted: false, prismSnap: true, showHints: true };
+    return { volume: 0.8, muted: false, musicEnabled: true, prismSnap: true, showHints: true };
   }
 
   function saveSettings(settings) {
@@ -561,7 +623,9 @@
       this.settings = loadSettings();
       this.audio.volume = this.settings.volume;
       this.audio.muted = this.settings.muted;
+      this.audio.musicEnabled = this.settings.musicEnabled;
       this.confirmResetArmed = false;
+      this.shake = { mag: 0, time: 0 };
 
       // Viewport transform (world 1280x720 -> canvas pixels)
       this.view = { scale: 1, offsetX: 0, offsetY: 0, dpr: 1, cssW: 1280, cssH: 720 };
@@ -681,6 +745,7 @@
         menuVolumeSlider: $("menuVolumeSlider"),
         menuVolumeVal: $("menuVolumeVal"),
         btnSettingMute: $("btnSettingMute"),
+        btnSettingMusic: $("btnSettingMusic"),
         settingVolumeSlider: $("settingVolumeSlider"),
         settingVolumeVal: $("settingVolumeVal"),
         btnSettingSnap: $("btnSettingSnap"),
@@ -733,6 +798,12 @@
 
       this.ui.btnSettingSnap.addEventListener("click", () => {
         this.settings.prismSnap = !this.settings.prismSnap;
+        saveSettings(this.settings);
+        this.applySettingsUI();
+      });
+      this.ui.btnSettingMusic.addEventListener("click", () => {
+        this.settings.musicEnabled = !this.settings.musicEnabled;
+        this.audio.musicEnabled = this.settings.musicEnabled;
         saveSettings(this.settings);
         this.applySettingsUI();
       });
@@ -988,6 +1059,9 @@
       this.ui.btnSettingSnap.textContent = this.settings.prismSnap ? "On" : "Off";
       this.ui.btnSettingSnap.classList.toggle("active", this.settings.prismSnap);
 
+      this.ui.btnSettingMusic.textContent = this.settings.musicEnabled ? "On" : "Off";
+      this.ui.btnSettingMusic.classList.toggle("active", this.settings.musicEnabled);
+
       this.ui.btnSettingHints.textContent = this.settings.showHints ? "Shown" : "Hidden";
       this.ui.btnSettingHints.classList.toggle("active", this.settings.showHints);
       this.ui.hintChip.classList.toggle("hidden", !this.settings.showHints);
@@ -1218,6 +1292,9 @@
     // 8. INPUT HANDLING (KEYBOARD + MOUSE)
     // ====================================================================
     selectNode(idx) {
+      if (this.activeNode !== idx) {
+        this.audio.playNodeSwitch(idx);
+      }
       this.activeNode = idx;
       this.syncHUD();
     }
@@ -1251,6 +1328,7 @@
             color: PITCH_SCALE[clamped].color,
             alpha: 0.7
           });
+          this.spawnBurst(g.base.x, g.base.y - 12, PITCH_SCALE[clamped].color, 5);
         }
       }
       this.syncHUD();
@@ -1616,6 +1694,12 @@
 
     update(dt) {
       this.time += dt;
+      this.audio.tickMusic(dt, this.state === "PLAYING" || this.state === "CROSSING");
+
+      if (this.shake.time > 0) {
+        this.shake.time = Math.max(0, this.shake.time - dt);
+        if (this.shake.time <= 0) this.shake.mag = 0;
+      }
 
       // Update ambient dust motes
       for (const m of this.motes) {
@@ -1644,7 +1728,7 @@
         const p = this.particles[i];
         p.x += p.vx * dt;
         p.y += p.vy * dt;
-        p.vy += 260 * dt;
+        p.vy += (p.gravity !== undefined ? p.gravity : 260) * dt;
         p.life -= dt;
         if (p.life <= 0) this.particles.splice(i, 1);
       }
@@ -1653,6 +1737,44 @@
         r.r += (r.maxR - r.r) * Math.min(1, dt * 4.5) + 45 * dt;
         r.alpha -= dt * 0.95;
         if (r.alpha <= 0 || r.r >= r.maxR) this.ripples.splice(i, 1);
+      }
+
+      // Ambient acoustic dampener suppression motes & locked-beam harmonic shimmer particles
+      if (this.state === "PLAYING" || this.state === "CROSSING") {
+        for (const d of this.dampeners) {
+          if (d.active && Math.random() < 0.08) {
+            this.particles.push({
+              x: d.x + (Math.random() - 0.5) * d.w,
+              y: d.y + (Math.random() - 0.5) * d.h,
+              vx: (Math.random() - 0.5) * 14,
+              vy: -12 - Math.random() * 14,
+              gravity: 0,
+              life: 0.45,
+              maxLife: 0.45,
+              r: 1.8,
+              color: "#9a6bff"
+            });
+          }
+        }
+        if (this.wasLocked && Math.random() < 0.22) {
+          const netNow = this.evaluateNetwork();
+          const segs = netNow.laserSegments;
+          if (segs.length > 0) {
+            const [p0, p1] = segs[Math.floor(Math.random() * segs.length)];
+            const pt = lerpPt(p0, p1, Math.random());
+            this.particles.push({
+              x: pt.x,
+              y: pt.y,
+              vx: (Math.random() - 0.5) * 18,
+              vy: -18 - Math.random() * 18,
+              gravity: 0,
+              life: 0.4,
+              maxLife: 0.4,
+              r: 1.9,
+              color: PITCH_SCALE[this.nodes[0].pitch].color
+            });
+          }
+        }
       }
 
       // Toast countdown
@@ -1786,6 +1908,7 @@
         this.automaton.vx = vx;
         this.automaton.vy = vy;
       }
+      this.shake = { mag: 4.5, time: 0.28 };
       this.state = "FAIL";
       this.failTimer = 1.35;
       this.failMessage = message;
@@ -1878,7 +2001,11 @@
             }
           }
           if (triggered) {
+            const prevWake = s.wakeLevel;
             s.wakeLevel = Math.min(1, s.wakeLevel + dt * 2.4);
+            if (prevWake <= 0.05 && s.wakeLevel > 0.05) {
+              this.audio.playSentryWarning();
+            }
             if (s.wakeLevel >= 0.45) {
               s.awake = true;
               s.wakeLevel = 1.0;
@@ -2193,6 +2320,11 @@
 
       ctx.translate(offsetX, offsetY);
       ctx.scale(scale, scale);
+
+      if (this.shake.time > 0 && this.shake.mag > 0) {
+        const amp = this.shake.mag * (this.shake.time / 0.28);
+        ctx.translate((Math.random() - 0.5) * amp * 2, (Math.random() - 0.5) * amp * 2);
+      }
 
       // Clip to logical arena
       ctx.beginPath();
@@ -2509,15 +2641,16 @@
       ctx.lineTo(gx - 26, gy);
       ctx.stroke();
 
-      // Inner chime crystal
+      // Inner levitating chime crystal
+      const floatY = Math.sin(this.time * 3.2) * 3.5;
       ctx.fillStyle = "#4bf2d4";
       ctx.shadowColor = "#4bf2d4";
-      ctx.shadowBlur = 14;
+      ctx.shadowBlur = 14 + Math.sin(this.time * 4) * 4;
       ctx.beginPath();
-      ctx.moveTo(gx, gy - 44);
-      ctx.lineTo(gx + 8, gy - 28);
-      ctx.lineTo(gx, gy - 12);
-      ctx.lineTo(gx - 8, gy - 28);
+      ctx.moveTo(gx, gy - 44 + floatY);
+      ctx.lineTo(gx + 8, gy - 28 + floatY);
+      ctx.lineTo(gx, gy - 12 + floatY);
+      ctx.lineTo(gx - 8, gy - 28 + floatY);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
