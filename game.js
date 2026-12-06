@@ -195,27 +195,38 @@
     },
     {
       id: 3,
-      name: "The Treble Owl",
-      difficulty: "Normal",
-      hint: "Route beneath the dampener, then tune both mallets to a low pitch (C4–F4) so the Treble Owl sleeps.",
+      name: "Silent Passage",
+      difficulty: "Medium",
+      alignToleranceDeg: 1.6,
+      objective: "Construct the laser viaduct without waking the sentries.",
+      hint: "Thread the narrow passage (y≈357) on low pitch (C4–F4), and Strike when the off-beat baffle opens.",
       startBay: { p0: { x: 60, y: 355 }, p1: { x: 200, y: 355 } },
       leftTerrace: { p0: { x: 200, y: 355 }, p1: { x: 370, y: 430 } },
       rightTerrace: { p0: { x: 910, y: 430 }, p1: { x: 1080, y: 355 } },
       goalBay: { p0: { x: 1080, y: 355 }, p1: { x: 1220, y: 355 } },
       goalX: 1155,
-      nodeA: { t: 0.25, angleDeg: -12, pitch: 6 },
-      nodeB: { t: 0.75, angleDeg: -10, pitch: 6 },
+      nodeA: { t: 0.7, angleDeg: -15, pitch: 6 },
+      nodeB: { t: 0.3, angleDeg: -14, pitch: 6 },
       dampeners: [
-        { x: 640, y: 315, w: 58, h: 90, moveAxis: null }
+        { x: 640, y: 290, w: 58, h: 90, moveAxis: null },
+        { x: 640, y: 358, w: 40, h: 42, moveAxis: null, pulseCycle: 8.8, pulseDuty: 0.28, pulseOffset: 0.0 }
       ],
       sentries: [
         {
-          x: 640,
+          x: 550,
           y: 486,
           radius: 135,
           band: "treble",
           name: "Treble Owl",
-          patrol: { type: "walkway_pingpong", minX: 485, maxX: 795, speed: 0.75, phase: 0 }
+          patrol: { type: "walkway_pingpong", minX: 465, maxX: 635, speed: 0.72, phase: 0 }
+        },
+        {
+          x: 740,
+          y: 492,
+          radius: 112,
+          band: "all",
+          name: "Walkway Watcher",
+          patrol: { type: "walkway_pingpong", minX: 660, maxX: 815, speed: 0.72, phase: Math.PI }
         }
       ]
     },
@@ -1022,8 +1033,9 @@
       const errA = Math.abs(signedErrA);
       const errB = Math.abs(signedErrB);
 
-      const sightAOk = errA <= ALIGN_TOLERANCE_DEG;
-      const sightBOk = errB <= ALIGN_TOLERANCE_DEG;
+      const tolDeg = (this.level && this.level.alignToleranceDeg) || ALIGN_TOLERANCE_DEG;
+      const sightAOk = errA <= tolDeg;
+      const sightBOk = errB <= tolDeg;
       const pitchMatch = this.nodes[0].pitch === this.nodes[1].pitch;
 
       let spanDist = 0;
@@ -1897,8 +1909,9 @@
 
       // Theodolite Telemetry & Pitch Calibration Readouts
       const noteA = PITCH_SCALE[this.nodes[0].pitch];
+      const tolDeg = (this.level && this.level.alignToleranceDeg) || ALIGN_TOLERANCE_DEG;
       this.ui.telemSpan.textContent = `Span: ${Math.round(net.spanDist)} m · Slope: ${net.slopeDeg >= 0 ? "+" : ""}${net.slopeDeg.toFixed(1)}°`;
-      this.ui.telemBearing.textContent = `Bearing Δ: A ${net.errA.toFixed(1)}° | B ${net.errB.toFixed(1)}°`;
+      this.ui.telemBearing.textContent = `Bearing Δ: A ${net.errA.toFixed(1)}° | B ${net.errB.toFixed(1)}° (±${tolDeg.toFixed(1)}°)`;
       this.ui.telemBearing.classList.toggle("synced", alignOk);
 
       if (net.pitchMatch) {
