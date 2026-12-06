@@ -422,8 +422,10 @@
       this.failMessage = "";
       this.toastTimer = 0;
 
-      // Mouse interaction state
-      this.mouse = { x: 640, y: 360, down: false, dragMode: null, dragNode: -1 };
+      // Mouse & continuous hold-control state
+      this.mouse = { x: 640, y: 360, inside: false, down: false, dragMode: null, dragNode: -1, hoverTarget: null };
+      this.holdAction = null;
+      this.pitchHold = { dir: 0, timer: 0 };
 
       this.initMotes();
       this.bindDOM();
@@ -572,10 +574,24 @@
       $("btnNodeA").addEventListener("click", () => this.selectNode(0));
       $("btnNodeB").addEventListener("click", () => this.selectNode(1));
 
-      $("btnRailDown").addEventListener("click", () => this.nudgeRail(-0.04));
-      $("btnRailUp").addEventListener("click", () => this.nudgeRail(0.04));
-      $("btnAngleCCW").addEventListener("click", () => this.nudgeAngle(-1.0));
-      $("btnAngleCW").addEventListener("click", () => this.nudgeAngle(1.0));
+      const bindHoldButton = (id, actionName) => {
+        const el = $(id);
+        el.addEventListener("pointerdown", (e) => {
+          e.preventDefault();
+          this.holdAction = actionName;
+          if (actionName === "railDown") this.nudgeRail(-0.025);
+          else if (actionName === "railUp") this.nudgeRail(0.025);
+          else if (actionName === "angleCCW") this.nudgeAngle(-0.8);
+          else if (actionName === "angleCW") this.nudgeAngle(0.8);
+        });
+      };
+      bindHoldButton("btnRailDown", "railDown");
+      bindHoldButton("btnRailUp", "railUp");
+      bindHoldButton("btnAngleCCW", "angleCCW");
+      bindHoldButton("btnAngleCW", "angleCW");
+      window.addEventListener("pointerup", () => { this.holdAction = null; });
+      window.addEventListener("pointercancel", () => { this.holdAction = null; });
+
       $("btnStrike").addEventListener("click", () => this.triggerStrike());
 
       $("btnNextLevel").addEventListener("click", () => {
@@ -597,10 +613,17 @@
 
       // Keyboard controls
       window.addEventListener("keydown", (e) => this.onKeyDown(e));
-      window.addEventListener("keyup", (e) => this.keys.delete(e.code));
+      window.addEventListener("keyup", (e) => this.onKeyUp(e));
+      window.addEventListener("blur", () => {
+        this.keys.clear();
+        this.holdAction = null;
+        this.pitchHold.dir = 0;
+        this.onMouseUp();
+      });
 
       // Canvas mouse & wheel controls
       this.canvas.addEventListener("mousedown", (e) => this.onMouseDown(e));
+      this.canvas.addEventListener("mouseleave", () => { this.mouse.inside = false; });
       window.addEventListener("mousemove", (e) => this.onMouseMove(e));
       window.addEventListener("mouseup", () => this.onMouseUp());
       this.canvas.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
@@ -666,7 +689,9 @@
           facing: 1,
           terrace: def.leftTerrace,
           t: def.nodeA.t,
+          targetT: def.nodeA.t,
           angleDeg: def.nodeA.angleDeg,
+          targetAngleDeg: def.nodeA.angleDeg,
           pitch: def.nodeA.pitch,
           malletAnim: 0
         },
@@ -676,7 +701,9 @@
           facing: -1,
           terrace: def.rightTerrace,
           t: def.nodeB.t,
+          targetT: def.nodeB.t,
           angleDeg: def.nodeB.angleDeg,
+          targetAngleDeg: def.nodeB.angleDeg,
           pitch: def.nodeB.pitch,
           malletAnim: 0
         }
@@ -934,15 +961,13 @@
     nudgeRail(deltaT) {
       if (this.state !== "PLAYING") return;
       const node = this.nodes[this.activeNode];
-      node.t = clamp(node.t + deltaT, 0.04, 0.96);
-      this.syncHUD();
+      node.targetT = clamp(node.targetT + deltaT, 0.04, 0.96);
     }
 
     nudgeAngle(deltaDeg) {
       if (this.state !== "PLAYING") return;
       const node = this.nodes[this.activeNode];
-      node.angleDeg = clamp(node.angleDeg + deltaDeg, ANGLE_MIN, ANGLE_MAX);
-      this.syncHUD();
+      node.targetAngleDeg = clamp(node.targetAngleDeg + deltaDeg, ANGLE_MIN, ANGLE_MAX);
     }
 
     setPitch(nodeIdx, pitchIdx, playSound = true) {
@@ -1017,6 +1042,7 @@
 
       if (e.code === "KeyR") {
         this.loadLevel(this.levelIndex, true);
+        this.showToast("Stage Reset", "info", 0.9);
         return;
       }
 
@@ -1035,13 +1061,29 @@
         this.selectNode(1);
       } else if (e.code === "KeyW" || e.code === "ArrowUp") {
         e.preventDefault();
-        this.setPitch(this.activeNode, this.nodes[this.activeNode].pitch + 1, true);
+        if (!e.repeat) {
+          this.setPitch(this.activeNode, this.nodes[this.activeNode].pitch + 1, true);
+          this.pitchHold = { dir: 1, timer: 0.28 };
+        }
       } else if (e.code === "KeyS" || e.code === "ArrowDown") {
         e.preventDefault();
-        this.setPitch(this.activeNode, this.nodes[this.activeNode].pitch - 1, true);
+        if (!e.repeat) {
+          this.setPitch(this.activeNode, this.nodes[this.activeNode].pitch - 1, true);
+          this.pitchHold = { dir: -1, timer: 0.28 };
+        }
       } else if (e.code === "Space" || e.code === "Enter") {
         e.preventDefault();
         this.triggerStrike();
+      }
+    }
+
+    onKeyUp(e) {
+      this.keys.delete(e.code);
+      if (
+        (e.code === "KeyW" || e.code === "ArrowUp") && this.pitchHold.dir > 0 ||
+        (e.code === "KeyS" || e.code === "ArrowDown") && this.pitchHold.dir < 0
+      ) {
+        this.pitchHold.dir = 0;
       }
     }
 
@@ -1080,16 +1122,36 @@
       const pt = this.screenToWorld(e.clientX, e.clientY);
       this.mouse.x = pt.x;
       this.mouse.y = pt.y;
+      this.mouse.inside = pt.x >= 0 && pt.x <= WORLD_W && pt.y >= 0 && pt.y <= WORLD_H;
+
+      // Update hover cursor feedback while PLAYING
+      if (!this.mouse.down && this.state === "PLAYING" && this.mouse.inside) {
+        let hover = null;
+        for (let i = 0; i < 2; i++) {
+          const g = this.getNodeGeometry(this.nodes[i]);
+          if (dist(pt, g.base) <= 28) {
+            hover = "rail";
+            break;
+          }
+          if (dist(pt, g.prism) <= 42) {
+            hover = "aim";
+            break;
+          }
+        }
+        this.mouse.hoverTarget = hover;
+        this.canvas.style.cursor = hover === "rail" ? "grab" : hover === "aim" ? "pointer" : "crosshair";
+      }
+
       if (!this.mouse.down || this.state !== "PLAYING") return;
 
       const idx = this.mouse.dragNode;
       if (idx < 0) return;
 
       if (this.mouse.dragMode === "rail") {
+        this.canvas.style.cursor = "grabbing";
         const terr = this.nodes[idx].terrace;
         const { t } = pointToSegmentDist(pt, terr.p0, terr.p1);
-        this.nodes[idx].t = clamp(t, 0.04, 0.96);
-        this.syncHUD();
+        this.nodes[idx].targetT = clamp(t, 0.04, 0.96);
       } else if (this.mouse.dragMode === "aim") {
         this.aimNodeToward(idx, pt);
       }
@@ -1099,6 +1161,7 @@
       this.mouse.down = false;
       this.mouse.dragMode = null;
       this.mouse.dragNode = -1;
+      if (this.canvas) this.canvas.style.cursor = "crosshair";
     }
 
     onWheel(e) {
@@ -1126,8 +1189,7 @@
             deg = targetDeg;
           }
         }
-        node.angleDeg = clamp(deg, ANGLE_MIN, ANGLE_MAX);
-        this.syncHUD();
+        node.targetAngleDeg = clamp(deg, ANGLE_MIN, ANGLE_MAX);
       }
     }
 
@@ -1320,32 +1382,65 @@
         }
       }
 
-      // Continuous keyboard controls while PLAYING
+      // Continuous keyboard, held-button, and smooth interpolation controls while PLAYING
       if (this.state === "PLAYING") {
-        let changed = false;
         const node = this.nodes[this.activeNode];
 
-        // Slide along terrace rail (A/D)
+        // Slide along terrace rail (A/D or held HUD buttons)
         const railSpeed = 0.48;
-        if (this.keys.has("KeyA")) {
-          node.t = clamp(node.t - railSpeed * dt, 0.04, 0.96);
-          changed = true;
+        if (this.keys.has("KeyA") || this.holdAction === "railDown") {
+          node.targetT = clamp(node.targetT - railSpeed * dt, 0.04, 0.96);
         }
-        if (this.keys.has("KeyD")) {
-          node.t = clamp(node.t + railSpeed * dt, 0.04, 0.96);
-          changed = true;
+        if (this.keys.has("KeyD") || this.holdAction === "railUp") {
+          node.targetT = clamp(node.targetT + railSpeed * dt, 0.04, 0.96);
         }
 
-        // Sight angle rotation (Left/Right or J/L)
+        // Sight angle rotation (Left/Right, J/L, Q/E, or held HUD buttons)
         const fine = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
         const angSpeed = fine ? 14 : 46;
-        if (this.keys.has("ArrowLeft") || this.keys.has("KeyJ")) {
-          node.angleDeg = clamp(node.angleDeg - angSpeed * dt * node.facing, ANGLE_MIN, ANGLE_MAX);
-          changed = true;
+        if (this.keys.has("ArrowLeft") || this.keys.has("KeyJ") || this.keys.has("KeyQ")) {
+          node.targetAngleDeg = clamp(node.targetAngleDeg - angSpeed * dt * node.facing, ANGLE_MIN, ANGLE_MAX);
         }
-        if (this.keys.has("ArrowRight") || this.keys.has("KeyL")) {
-          node.angleDeg = clamp(node.angleDeg + angSpeed * dt * node.facing, ANGLE_MIN, ANGLE_MAX);
-          changed = true;
+        if (this.keys.has("ArrowRight") || this.keys.has("KeyL") || this.keys.has("KeyE")) {
+          node.targetAngleDeg = clamp(node.targetAngleDeg + angSpeed * dt * node.facing, ANGLE_MIN, ANGLE_MAX);
+        }
+        if (this.holdAction === "angleCCW") {
+          node.targetAngleDeg = clamp(node.targetAngleDeg - angSpeed * dt, ANGLE_MIN, ANGLE_MAX);
+        }
+        if (this.holdAction === "angleCW") {
+          node.targetAngleDeg = clamp(node.targetAngleDeg + angSpeed * dt, ANGLE_MIN, ANGLE_MAX);
+        }
+
+        // Deterministic held-key repeat for marimba pitch (W/S or Up/Down)
+        if (this.pitchHold.dir !== 0) {
+          this.pitchHold.timer -= dt;
+          if (this.pitchHold.timer <= 0) {
+            this.pitchHold.timer = 0.16;
+            this.setPitch(this.activeNode, node.pitch + this.pitchHold.dir, true);
+          }
+        }
+
+        // Smooth exponential damping for zero-jitter motion
+        const smooth = 1 - Math.exp(-26 * dt);
+        let changed = false;
+        for (const n of this.nodes) {
+          const dtT = n.targetT - n.t;
+          if (Math.abs(dtT) > 1e-4) {
+            n.t += dtT * smooth;
+            changed = true;
+          } else if (n.t !== n.targetT) {
+            n.t = n.targetT;
+            changed = true;
+          }
+
+          const dAng = n.targetAngleDeg - n.angleDeg;
+          if (Math.abs(dAng) > 1e-3) {
+            n.angleDeg += dAng * smooth;
+            changed = true;
+          } else if (n.angleDeg !== n.targetAngleDeg) {
+            n.angleDeg = n.targetAngleDeg;
+            changed = true;
+          }
         }
 
         if (changed) this.syncHUD();
@@ -1614,8 +1709,31 @@
       this.drawTheodolite(ctx, this.nodes[0], net.gA, net.sightAOk);
       this.drawTheodolite(ctx, this.nodes[1], net.gB, net.sightBOk);
       this.drawAutomaton(ctx);
+      this.drawMouseReticle(ctx, net);
       this.drawEffects(ctx);
 
+      ctx.restore();
+    }
+
+    drawMouseReticle(ctx, net) {
+      if (this.state !== "PLAYING" || !this.mouse.inside) return;
+      const activeGeom = this.activeNode === 0 ? net.gA : net.gB;
+      ctx.save();
+      if (this.mouse.down && this.mouse.dragMode === "aim") {
+        ctx.strokeStyle = "rgba(255, 217, 131, 0.35)";
+        ctx.setLineDash([4, 5]);
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(activeGeom.prism.x, activeGeom.prism.y);
+        ctx.lineTo(this.mouse.x, this.mouse.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.strokeStyle = this.mouse.down ? "#4bf2d4" : "rgba(255, 217, 131, 0.55)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(this.mouse.x, this.mouse.y, this.mouse.down ? 10 : 7, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
     }
 
