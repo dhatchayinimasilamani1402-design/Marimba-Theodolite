@@ -926,6 +926,94 @@ kbd {
   transition: width 0.08s linear;
 }
 
+.meter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 3px;
+}
+
+.meter-label {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.11em;
+  color: var(--text-muted);
+}
+
+.meter-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin-bottom: 7px;
+}
+
+.meter-fill {
+  width: 0%;
+  height: 100%;
+  transition: width 0.1s ease, background 0.15s ease;
+}
+
+.meter-fill.align {
+  background: linear-gradient(90deg, #ffb84d, var(--cyan-laser));
+}
+
+.meter-fill.sentry {
+  background: linear-gradient(90deg, #ffb84d, var(--crimson));
+}
+
+.rack-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pitch-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--cyan-laser);
+}
+
+.fail-banner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 26px;
+  border-radius: 14px;
+  background: rgba(34, 10, 18, 0.92);
+  border: 1.5px solid var(--crimson);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  z-index: 25;
+  pointer-events: none;
+  text-align: center;
+}
+
+.fail-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--crimson);
+}
+
+.fail-msg {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffdce3;
+}
+
+.fail-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .obj-title {
   font-size: 12px;
   font-weight: 700;

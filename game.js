@@ -630,6 +630,10 @@
         stagePips: $("stagePips"),
         crossingPct: $("crossingPct"),
         traversalFill: $("traversalFill"),
+        alignPctVal: $("alignPctVal"),
+        alignPctFill: $("alignPctFill"),
+        sentryAlertStatus: $("sentryAlertStatus"),
+        sentryAlertFill: $("sentryAlertFill"),
         objectiveText: $("objectiveText"),
         chkAlign: $("chkAlign"),
         chkPitch: $("chkPitch"),
@@ -638,6 +642,9 @@
         telemBearing: $("telemBearing"),
         telemPitch: $("telemPitch"),
         vernierNeedle: $("vernierNeedle"),
+        readoutPitch: $("readoutPitch"),
+        failBanner: $("failBanner"),
+        failBannerMsg: $("failBannerMsg"),
         tutorialBanner: $("tutorialBanner"),
         tutStepNum: $("tutStepNum"),
         tutMessage: $("tutMessage"),
@@ -907,6 +914,7 @@
       this.updateSentries(0);
 
       this.resetAutomaton();
+      this.ui.failBanner.classList.add("hidden");
 
       if (enterPlaying) {
         this.state = "PLAYING";
@@ -1006,6 +1014,7 @@
       this.ui.hudBottom.classList.add("hidden");
       this.ui.hudObjective.classList.add("hidden");
       this.ui.tutorialBanner.classList.add("hidden");
+      this.ui.failBanner.classList.add("hidden");
       this.ui.overlayLevels.classList.add("hidden");
       this.ui.overlayHelp.classList.add("hidden");
       this.ui.overlaySettings.classList.add("hidden");
@@ -1739,6 +1748,7 @@
           }
         }
         this.updateCrossing(dt);
+        this.updateSentryAlertMeter(this.evaluateNetwork());
       }
 
       // Fail recovery timer
@@ -1753,10 +1763,12 @@
             this.spawnBurst(this.automaton.x, ABYSS_Y, "#ff4d6d", 16);
           }
         }
+        this.updateSentryAlertMeter(this.evaluateNetwork());
         this.failTimer -= dt;
         if (this.failTimer <= 0) {
           this.state = "PLAYING";
           this.bridgePath = [];
+          this.ui.failBanner.classList.add("hidden");
           this.resetAutomaton();
           for (const s of this.sentries) {
             s.awake = false;
@@ -1777,6 +1789,8 @@
       this.state = "FAIL";
       this.failTimer = 1.35;
       this.failMessage = message;
+      this.ui.failBannerMsg.textContent = message;
+      this.ui.failBanner.classList.remove("hidden");
       this.showToast(message, "error", 2.5);
     }
 
@@ -1994,10 +2008,13 @@
       const node = this.nodes[this.activeNode];
       const partner = this.nodes[1 - this.activeNode];
 
+      const activeNote = PITCH_SCALE[node.pitch];
       this.ui.btnNodeA.classList.toggle("active", this.activeNode === 0);
       this.ui.btnNodeB.classList.toggle("active", this.activeNode === 1);
       this.ui.readoutRail.textContent = `${Math.round(node.t * 100)}%`;
       this.ui.readoutAngle.textContent = `${node.angleDeg >= 0 ? "+" : ""}${node.angleDeg.toFixed(1)}°`;
+      this.ui.readoutPitch.textContent = `${activeNote.name} · ${Math.round(activeNote.freq)} Hz`;
+      this.ui.readoutPitch.style.color = activeNote.color;
 
       const keyBtns = this.ui.marimbaKeys.children;
       for (let i = 0; i < keyBtns.length; i++) {
@@ -2048,9 +2065,20 @@
       this.setChecklistItem(this.ui.chkPitch, net.pitchCalibrated, false);
       this.setChecklistItem(this.ui.chkClear, clearOk && alignOk, !clearOk);
 
+      // Alignment Percentage (0%..100%)
+      const tolDeg = (this.level && this.level.alignToleranceDeg) || ALIGN_TOLERANCE_DEG;
+      const scoreA = clamp(1 - Math.max(0, net.errA - tolDeg * 0.25) / 24, 0, 1);
+      const scoreB = clamp(1 - Math.max(0, net.errB - tolDeg * 0.25) / 24, 0, 1);
+      const alignPct = net.sightAOk && net.sightBOk && net.errA < 0.45 && net.errB < 0.45
+        ? 100
+        : Math.round(((scoreA + scoreB) * 0.5) * 100);
+      this.ui.alignPctVal.textContent = `${alignPct}%`;
+      this.ui.alignPctFill.style.width = `${alignPct}%`;
+
+      this.updateSentryAlertMeter(net);
+
       // Theodolite Telemetry & Pitch Calibration Readouts
       const noteA = PITCH_SCALE[this.nodes[0].pitch];
-      const tolDeg = (this.level && this.level.alignToleranceDeg) || ALIGN_TOLERANCE_DEG;
       this.ui.telemSpan.textContent = `Span: ${Math.round(net.spanDist)} m · Slope: ${net.slopeDeg >= 0 ? "+" : ""}${net.slopeDeg.toFixed(1)}°`;
       this.ui.telemBearing.textContent = `Bearing Δ: A ${net.errA.toFixed(1)}° | B ${net.errB.toFixed(1)}° (±${tolDeg.toFixed(1)}°)`;
       this.ui.telemBearing.classList.toggle("synced", alignOk);
@@ -2078,6 +2106,34 @@
       this.ui.btnStrike.classList.toggle("not-ready", !ready);
 
       this.updateTutorialBanner(net);
+    }
+
+    updateSentryAlertMeter(net) {
+      if (!this.sentries || this.sentries.length === 0) {
+        this.ui.sentryAlertStatus.textContent = "None";
+        this.ui.sentryAlertStatus.style.color = "";
+        this.ui.sentryAlertFill.style.width = "0%";
+        return;
+      }
+
+      const maxWake = this.sentries.reduce((m, s) => Math.max(m, s.awake ? 1 : s.wakeLevel), 0);
+      const threatened = net.triggeredSentries && net.triggeredSentries.length > 0;
+      const pct = maxWake > 0 ? Math.round(maxWake * 100) : threatened ? 65 : 0;
+
+      this.ui.sentryAlertFill.style.width = `${pct}%`;
+      if (this.sentries.some((s) => s.awake)) {
+        this.ui.sentryAlertStatus.textContent = "AWAKENED!";
+        this.ui.sentryAlertStatus.style.color = "#ff4d6d";
+      } else if (maxWake > 0.05) {
+        this.ui.sentryAlertStatus.textContent = `Alert ${pct}%`;
+        this.ui.sentryAlertStatus.style.color = "#ff8fa3";
+      } else if (threatened) {
+        this.ui.sentryAlertStatus.textContent = "⚠ Threat";
+        this.ui.sentryAlertStatus.style.color = "#ffb84d";
+      } else {
+        this.ui.sentryAlertStatus.textContent = "Quiet";
+        this.ui.sentryAlertStatus.style.color = "#4bf2d4";
+      }
     }
 
     updateTutorialBanner(net) {

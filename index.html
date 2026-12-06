@@ -51,12 +51,26 @@
     <!-- Objective & Level Progress Display -->
     <aside id="hudObjective" class="hud-objective hidden" aria-label="Level Progress and Objective">
       <div class="obj-progress-row">
-        <span class="obj-label">CAMPAIGN</span>
+        <span class="obj-label">LEVEL PROGRESS</span>
         <div id="stagePips" class="stage-pips"></div>
         <span id="crossingPct" class="mono-mini">0%</span>
       </div>
-      <div class="traversal-bar">
+      <div class="traversal-bar" title="Viaduct Crossing Progress">
         <div id="traversalFill" class="traversal-fill"></div>
+      </div>
+      <div class="meter-row">
+        <span class="meter-label">ALIGNMENT</span>
+        <span id="alignPctVal" class="mono-mini">0%</span>
+      </div>
+      <div class="meter-track" title="Two-Node Laser Alignment Percentage">
+        <div id="alignPctFill" class="meter-fill align"></div>
+      </div>
+      <div class="meter-row">
+        <span class="meter-label">SENTRY ALERT</span>
+        <span id="sentryAlertStatus" class="mono-mini">Quiet</span>
+      </div>
+      <div class="meter-track" title="Sound-Sensitive Sentry Alert Meter">
+        <div id="sentryAlertFill" class="meter-fill sentry"></div>
       </div>
       <div id="objectiveText" class="obj-title">Objective: Bridge the chasm to the Resonance Arch</div>
       <ul class="obj-checklist">
@@ -108,7 +122,10 @@
       </div>
 
       <div class="control-group marimba-rack">
-        <span class="group-label">Mallet Pitch <kbd>W</kbd><kbd>S</kbd> / Scroll</span>
+        <div class="rack-head">
+          <span class="group-label">Mallet Pitch <kbd>W</kbd><kbd>S</kbd> / Scroll</span>
+          <span id="readoutPitch" class="pitch-badge">E4 · 330 Hz</span>
+        </div>
         <div id="marimbaKeys" class="marimba-keys" role="group" aria-label="Marimba Pitch Keys">
           <!-- Populated dynamically by game.js -->
         </div>
@@ -139,6 +156,13 @@
 
     <!-- Live Warning / Feedback Toast -->
     <div id="toastBanner" class="toast hidden"></div>
+
+    <!-- Failure Notification Banner -->
+    <div id="failBanner" class="fail-banner hidden" role="alert">
+      <span class="fail-title">VIADUCT FAILED</span>
+      <span id="failBannerMsg" class="fail-msg"></span>
+      <span class="fail-sub">Resetting instrument… <kbd>R</kbd> Retry Now</span>
+    </div>
 
     <!-- Main Menu Overlay -->
     <div id="overlayTitle" class="overlay">
