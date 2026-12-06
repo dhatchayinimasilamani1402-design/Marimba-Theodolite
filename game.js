@@ -232,35 +232,43 @@
     },
     {
       id: 4,
-      name: "Split Resonance",
-      difficulty: "Normal",
-      hint: "Bridge high over the dampener—only middle F4 avoids waking both Bass & Treble sentries.",
-      startBay: { p0: { x: 60, y: 345 }, p1: { x: 195, y: 345 } },
-      leftTerrace: { p0: { x: 195, y: 345 }, p1: { x: 375, y: 425 } },
-      rightTerrace: { p0: { x: 905, y: 425 }, p1: { x: 1085, y: 345 } },
-      goalBay: { p0: { x: 1085, y: 345 }, p1: { x: 1220, y: 345 } },
-      goalX: 1155,
-      nodeA: { t: 0.5, angleDeg: 14, pitch: 0 },
-      nodeB: { t: 0.5, angleDeg: -14, pitch: 7 },
+      name: "Off-Beat Chamber",
+      difficulty: "Medium-Hard",
+      objective: "Complete the viaduct while avoiding moving acoustic dampeners.",
+      hint: "Link A→R1→R2→B on low/mid pitch (C4–F4), and Strike after the double off-beat pulse clears with the pendulums.",
+      startBay: { p0: { x: 55, y: 315 }, p1: { x: 180, y: 315 } },
+      leftTerrace: { p0: { x: 180, y: 315 }, p1: { x: 355, y: 425 } },
+      rightTerrace: { p0: { x: 925, y: 440 }, p1: { x: 1100, y: 325 } },
+      goalBay: { p0: { x: 1100, y: 325 }, p1: { x: 1225, y: 325 } },
+      goalX: 1165,
+      relayPoints: [
+        { x: 515, y: 320, label: "R1" },
+        { x: 765, y: 390, label: "R2" }
+      ],
+      nodeA: { t: 0.45, angleDeg: -14, pitch: 5 },
+      nodeB: { t: 0.65, angleDeg: 18, pitch: 2 },
       dampeners: [
-        { x: 640, y: 405, w: 56, h: 110, moveAxis: null }
+        { x: 395, y: 265, w: 44, h: 62, moveAxis: "y", amp: 60, speed: 0.65, phase: 0 },
+        {
+          x: 640,
+          y: 355,
+          w: 46,
+          h: 66,
+          moveAxis: null,
+          pulseCycle: 9.666,
+          pulseWindows: [[0.0, 0.14], [0.24, 0.38]],
+          pulseOffset: 0.0
+        },
+        { x: 865, y: 342, w: 44, h: 62, moveAxis: "y", amp: 62, speed: 0.65, phase: 0.15 }
       ],
       sentries: [
         {
-          x: 480,
-          y: 325,
-          radius: 125,
+          x: 640,
+          y: 488,
+          radius: 130,
           band: "treble",
           name: "Treble Sentry",
-          patrol: { type: "figure8", ampX: 30, ampY: 12, speed: 0.85, phase: 0 }
-        },
-        {
-          x: 800,
-          y: 325,
-          radius: 125,
-          band: "bass",
-          name: "Bass Sentry",
-          patrol: { type: "figure8", ampX: 30, ampY: 12, speed: 0.85, phase: Math.PI }
+          patrol: { type: "walkway_pingpong", minX: 520, maxX: 760, speed: 0.78, phase: 0 }
         }
       ]
     },
@@ -2297,11 +2305,19 @@
         }
 
         if (d.pulseCycle > 0) {
-          const duty = d.pulseDuty || 0.32;
           const u = (((this.time / d.pulseCycle) + (d.pulseOffset || 0)) % 1 + 1) % 1;
           d.cyclePhase = u;
-          d.active = u < duty;
-          const secUntilActive = d.active ? 0 : (1 - u) * d.pulseCycle;
+          const windows = d.pulseWindows || [[0, d.pulseDuty || 0.32]];
+          d.active = windows.some(([a, b]) => u >= a && u < b);
+
+          let minDistToWindow = 1;
+          if (!d.active) {
+            for (const [a] of windows) {
+              const delta = (a - u + 1) % 1;
+              if (delta < minDistToWindow) minDistToWindow = delta;
+            }
+          }
+          const secUntilActive = d.active ? 0 : minDistToWindow * d.pulseCycle;
           d.warning = !d.active && secUntilActive <= 0.95;
         } else {
           d.active = true;
@@ -2346,8 +2362,11 @@
           ctx.setLineDash([]);
 
           // Radial off-beat recharge arc
-          const duty = d.pulseDuty || 0.32;
-          const openProg = clamp((d.cyclePhase - duty) / (1 - duty), 0, 1);
+          const windows = d.pulseWindows || [[0, d.pulseDuty || 0.32]];
+          const lastEnd = windows[windows.length - 1][1];
+          const openProg = d.pulseWindows
+            ? clamp((d.cyclePhase - lastEnd) / Math.max(0.05, 1 - lastEnd), 0, 1)
+            : clamp((d.cyclePhase - lastEnd) / (1 - lastEnd), 0, 1);
           ctx.beginPath();
           ctx.arc(d.x, d.y, 11, -Math.PI / 2, -Math.PI / 2 + openProg * Math.PI * 2);
           ctx.strokeStyle = d.warning ? "#ffb84d" : "#4bf2d4";
