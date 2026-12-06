@@ -155,8 +155,11 @@
   const LEVELS = [
     {
       id: 1,
-      name: "The First Collimation",
-      hint: "Aim both telescopes straight at each other (0°), match pitch, then Strike [Space].",
+      name: "First Resonance",
+      difficulty: "Easy",
+      singleChasm: true,
+      tutorial: true,
+      hint: "Aim both telescopes at each other (0°), match pitch, then Strike [Space].",
       startBay: { p0: { x: 60, y: 400 }, p1: { x: 210, y: 400 } },
       leftTerrace: { p0: { x: 210, y: 400 }, p1: { x: 345, y: 400 } },
       rightTerrace: { p0: { x: 935, y: 400 }, p1: { x: 1070, y: 400 } },
@@ -170,6 +173,7 @@
     {
       id: 2,
       name: "Obsidian Baffle",
+      difficulty: "Easy",
       hint: "Slide both nodes up their stone terraces [A/D or drag] to bridge above the dampener.",
       startBay: { p0: { x: 60, y: 435 }, p1: { x: 200, y: 435 } },
       leftTerrace: { p0: { x: 200, y: 435 }, p1: { x: 370, y: 365 } },
@@ -186,6 +190,7 @@
     {
       id: 3,
       name: "The Treble Owl",
+      difficulty: "Normal",
       hint: "Route beneath the dampener, then tune both mallets to a low pitch (C4–F4) so the Treble Owl sleeps.",
       startBay: { p0: { x: 60, y: 355 }, p1: { x: 200, y: 355 } },
       leftTerrace: { p0: { x: 200, y: 355 }, p1: { x: 370, y: 430 } },
@@ -211,6 +216,7 @@
     {
       id: 4,
       name: "Split Resonance",
+      difficulty: "Normal",
       hint: "Bridge high over the dampener—only middle F4 avoids waking both Bass & Treble sentries.",
       startBay: { p0: { x: 60, y: 345 }, p1: { x: 195, y: 345 } },
       leftTerrace: { p0: { x: 195, y: 345 }, p1: { x: 375, y: 425 } },
@@ -244,6 +250,7 @@
     {
       id: 5,
       name: "Pendulum Amphitheater",
+      difficulty: "Hard",
       hint: "Route high outside the patrolling Full-Band Sentinel's ring, then Strike as the off-beat & moving dampeners clear.",
       startBay: { p0: { x: 60, y: 420 }, p1: { x: 195, y: 420 } },
       leftTerrace: { p0: { x: 195, y: 420 }, p1: { x: 375, y: 345 } },
@@ -271,6 +278,7 @@
     {
       id: 6,
       name: "Grand Percussion Finale",
+      difficulty: "Master",
       hint: "Route high, lock both mallets to F4, and Strike when both off-beat & pendulum dampeners open.",
       startBay: { p0: { x: 55, y: 330 }, p1: { x: 185, y: 330 } },
       leftTerrace: { p0: { x: 185, y: 330 }, p1: { x: 375, y: 415 } },
@@ -552,6 +560,10 @@
         telemBearing: $("telemBearing"),
         telemPitch: $("telemPitch"),
         vernierNeedle: $("vernierNeedle"),
+        tutorialBanner: $("tutorialBanner"),
+        tutStepNum: $("tutStepNum"),
+        tutMessage: $("tutMessage"),
+        tutDots: $("tutDots"),
         levelNumber: $("levelNumber"),
         levelTitle: $("levelTitle"),
         hintChip: $("hintChip"),
@@ -915,6 +927,7 @@
       this.ui.hudTop.classList.add("hidden");
       this.ui.hudBottom.classList.add("hidden");
       this.ui.hudObjective.classList.add("hidden");
+      this.ui.tutorialBanner.classList.add("hidden");
       this.ui.overlayLevels.classList.add("hidden");
       this.ui.overlayHelp.classList.add("hidden");
       this.ui.overlaySettings.classList.add("hidden");
@@ -944,7 +957,7 @@
         card.disabled = !unlocked;
         const starStr = "★".repeat(stars) + "☆".repeat(3 - stars);
         card.innerHTML = `
-          <span class="lc-num">STAGE ${lvl.id}</span>
+          <span class="lc-num">STAGE ${lvl.id} · ${(lvl.difficulty || "Normal").toUpperCase()}</span>
           <span class="lc-title">${lvl.name}</span>
           <span class="lc-stars">${unlocked ? starStr : "🔒 Locked"}</span>
         `;
@@ -1372,6 +1385,7 @@
       this.resetAutomaton();
       this.automaton.segIndex = 0;
       this.state = "CROSSING";
+      this.ui.tutorialBanner.classList.add("hidden");
       this.showToast("Laser Viaduct Constructed — Automaton Crossing!", "success", 2.0);
     }
 
@@ -1843,6 +1857,37 @@
 
       const ready = net.fullyLocked && net.triggeredSentries.length === 0;
       this.ui.btnStrike.classList.toggle("not-ready", !ready);
+
+      this.updateTutorialBanner(net);
+    }
+
+    updateTutorialBanner(net) {
+      if (!this.level || !this.level.tutorial || this.state !== "PLAYING") {
+        this.ui.tutorialBanner.classList.add("hidden");
+        return;
+      }
+      this.ui.tutorialBanner.classList.remove("hidden");
+
+      let step = 1;
+      let msg = "Aim West Node (A) straight at East Node (B) using mouse drag or ← / →.";
+      if (net.sightAOk && !net.sightBOk) {
+        step = 2;
+        msg = "Great! Now switch to East Node (B) [Tab or click B] and aim back at Node A.";
+      } else if (net.sightAOk && net.sightBOk && !net.pitchMatch) {
+        step = 3;
+        msg = "Both sightlines locked! Tune Mallet Pitch [W / S or click E4] so both nodes match.";
+      } else if (net.fullyLocked) {
+        step = 4;
+        msg = "Network harmonized! Press [Space] or click STRIKE & CROSS to build the viaduct.";
+      }
+
+      this.ui.tutStepNum.textContent = `STEP ${step} / 4`;
+      this.ui.tutMessage.textContent = msg;
+      const dots = this.ui.tutDots.children;
+      for (let i = 0; i < dots.length; i++) {
+        dots[i].classList.toggle("done", i + 1 < step);
+        dots[i].classList.toggle("active", i + 1 === step);
+      }
     }
 
     setChecklistItem(el, done, warn) {
@@ -2007,8 +2052,10 @@
       ctx.closePath();
       ctx.fill();
 
-      // Central Amphitheater Walkway & Orchestra Promenade (flanked by West & East Chasms)
-      this.drawCentralWalkway(ctx);
+      // Central Amphitheater Walkway & Orchestra Promenade (omitted in Stage 1 single-chasm intro)
+      if (!def.singleChasm) {
+        this.drawCentralWalkway(ctx);
+      }
 
       // Left Cliff & Terrace
       this.drawCliffMass(ctx, [
@@ -2039,8 +2086,12 @@
       ctx.fillStyle = "rgba(190, 165, 220, 0.28)";
       ctx.font = "bold 10px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("WEST CHASM", 400, 608);
-      ctx.fillText("EAST CHASM", 880, 608);
+      if (def.singleChasm) {
+        ctx.fillText("AMPHITHEATER CHASM", 640, 608);
+      } else {
+        ctx.fillText("WEST CHASM", 400, 608);
+        ctx.fillText("EAST CHASM", 880, 608);
+      }
       ctx.restore();
     }
 
@@ -2477,9 +2528,31 @@
 
       // Accurate optical laser raycasting against dampeners, partner prism, Central Walkway, terraces, and chasm floor
       const def = this.level;
-      const solidObstacles = [
-        { x: 640, y: 535, w: 400, h: 22 } // Central Walkway deck
-      ];
+      const solidObstacles = def.singleChasm
+        ? []
+        : [{ x: 640, y: 535, w: 400, h: 22 }]; // Central Walkway deck
+
+      // Guided tutorial visual cue on Stage 1: pulse partner prism when active node is unaligned
+      if (def.tutorial && this.state === "PLAYING") {
+        const activeAligned = this.activeNode === 0 ? net.sightAOk : net.sightBOk;
+        if (!activeAligned) {
+          const targetPrism = this.activeNode === 0 ? gB.prism : gA.prism;
+          const pulseR = 26 + Math.sin(this.time * 5) * 4;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(targetPrism.x, targetPrism.y, pulseR, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(75, 242, 212, 0.65)";
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = "#9be8da";
+          ctx.font = "bold 9px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("AIM HERE", targetPrism.x, targetPrism.y - 36);
+          ctx.restore();
+        }
+      }
       const solidSegments = [
         [def.startBay.p0, def.startBay.p1],
         [def.leftTerrace.p0, def.leftTerrace.p1],
