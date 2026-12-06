@@ -1,0 +1,1844 @@
+/* ==========================================================================
+   MARIMBA THEODOLITE — Acoustic Surveying & Laser Viaduct Puzzle
+   HTML5 Canvas + CSS3 + Vanilla JS (6-Stage Complete Edition)
+   ========================================================================== */
+
+(() => {
+  "use strict";
+
+  // Logical 16:9 arena coordinates scaled responsively to any viewport
+  const WORLD_W = 1280;
+  const WORLD_H = 720;
+  const ABYSS_Y = 655;
+  const PRISM_LIFT = 10;
+  const RAMP_RUN = 28;
+  const ANGLE_MIN = -75;
+  const ANGLE_MAX = 75;
+  const ALIGN_TOLERANCE_DEG = 2.4;
+  const PERFECT_TOLERANCE_DEG = 0.65;
+  const AUTOMATON_RADIUS = 15;
+  const AUTOMATON_SPEED = 205;
+  const GRAVITY = 560;
+
+  // 8-note C Major Marimba Scale (C4 .. C5)
+  // Bands: index 0..2 = bass, index 3 = mid (F4 sweet spot), index 4..7 = treble
+  const PITCH_SCALE = [
+    { name: "C4", freq: 261.63, band: "bass", heightPct: 100, color: "#6ba4ff" },
+    { name: "D4", freq: 293.66, band: "bass", heightPct: 94, color: "#6ba4ff" },
+    { name: "E4", freq: 329.63, band: "bass", heightPct: 88, color: "#6ba4ff" },
+    { name: "F4", freq: 349.23, band: "mid", heightPct: 82, color: "#4bf2d4" },
+    { name: "G4", freq: 392.00, band: "treble", heightPct: 76, color: "#ff8c6b" },
+    { name: "A4", freq: 440.00, band: "treble", heightPct: 70, color: "#ff8c6b" },
+    { name: "B4", freq: 493.88, band: "treble", heightPct: 64, color: "#ff8c6b" },
+    { name: "C5", freq: 523.25, band: "treble", heightPct: 58, color: "#ff8c6b" }
+  ];
+
+  // ========================================================================
+  // 1. PROCEDURAL WEB AUDIO MARIMBA SYNTHESIZER
+  // ========================================================================
+  class MarimbaAudio {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+    }
+
+    ensureContext() {
+      if (this.muted) return null;
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return null;
+        this.ctx = new AudioCtx();
+      }
+      if (this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    }
+
+    playMarimbaNote(freq, gainLevel = 0.22, duration = 0.65) {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+
+      const now = ctx.currentTime;
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.001, now);
+      master.gain.exponentialRampToValueAtTime(gainLevel, now + 0.008);
+      master.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+      master.connect(ctx.destination);
+
+      // Warm rosewood fundamental
+      const osc1 = ctx.createOscillator();
+      osc1.type = "sine";
+      osc1.frequency.setValueAtTime(freq, now);
+      osc1.connect(master);
+      osc1.start(now);
+      osc1.stop(now + duration + 0.02);
+
+      // Marimba 4th harmonic overtone (classic tuned resonator bar)
+      const osc2 = ctx.createOscillator();
+      const overtoneGain = ctx.createGain();
+      osc2.type = "triangle";
+      osc2.frequency.setValueAtTime(freq * 4, now);
+      overtoneGain.gain.setValueAtTime(0.28, now);
+      overtoneGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc2.connect(overtoneGain);
+      overtoneGain.connect(master);
+      osc2.start(now);
+      osc2.stop(now + 0.16);
+    }
+
+    playLockChime(freq) {
+      this.playMarimbaNote(freq, 0.16, 0.5);
+      setTimeout(() => this.playMarimbaNote(freq * 1.5, 0.12, 0.55), 70);
+    }
+
+    playViaductStrike(freq) {
+      this.playMarimbaNote(freq, 0.28, 1.0);
+      setTimeout(() => this.playMarimbaNote(freq * 2, 0.14, 0.8), 45);
+    }
+
+    playDampenerThud() {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(115, now);
+      osc.frequency.exponentialRampToValueAtTime(48, now + 0.18);
+      g.gain.setValueAtTime(0.24, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.22);
+    }
+
+    playSentryAlarm() {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      [660, 880].forEach((f, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(f, now + idx * 0.08);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.72, now + idx * 0.08 + 0.28);
+        g.gain.setValueAtTime(0.14, now + idx * 0.08);
+        g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.3);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + idx * 0.08);
+        osc.stop(now + idx * 0.08 + 0.32);
+      });
+    }
+
+    playStageClear() {
+      const notes = [349.23, 440.0, 523.25, 698.46];
+      notes.forEach((f, i) => {
+        setTimeout(() => this.playMarimbaNote(f, 0.2, 0.85), i * 95);
+      });
+    }
+  }
+
+  // ========================================================================
+  // 2. SIX HANDCRAFTED AMPHITHEATER LEVELS
+  // ========================================================================
+  const LEVELS = [
+    {
+      id: 1,
+      name: "The First Collimation",
+      hint: "Aim both telescopes straight at each other (0°), match pitch, then Strike [Space].",
+      startBay: { p0: { x: 60, y: 400 }, p1: { x: 210, y: 400 } },
+      leftTerrace: { p0: { x: 210, y: 400 }, p1: { x: 345, y: 400 } },
+      rightTerrace: { p0: { x: 935, y: 400 }, p1: { x: 1070, y: 400 } },
+      goalBay: { p0: { x: 1070, y: 400 }, p1: { x: 1220, y: 400 } },
+      goalX: 1155,
+      nodeA: { t: 0.65, angleDeg: -22, pitch: 2 },
+      nodeB: { t: 0.35, angleDeg: 24, pitch: 0 },
+      dampeners: [],
+      sentries: []
+    },
+    {
+      id: 2,
+      name: "Obsidian Baffle",
+      hint: "Slide both nodes up their stone terraces [A/D or drag] to bridge above the dampener.",
+      startBay: { p0: { x: 60, y: 435 }, p1: { x: 200, y: 435 } },
+      leftTerrace: { p0: { x: 200, y: 435 }, p1: { x: 370, y: 365 } },
+      rightTerrace: { p0: { x: 910, y: 365 }, p1: { x: 1080, y: 435 } },
+      goalBay: { p0: { x: 1080, y: 435 }, p1: { x: 1220, y: 435 } },
+      goalX: 1155,
+      nodeA: { t: 0.15, angleDeg: 10, pitch: 2 },
+      nodeB: { t: 0.85, angleDeg: 12, pitch: 2 },
+      dampeners: [
+        { x: 640, y: 425, w: 56, h: 88, moveAxis: null }
+      ],
+      sentries: []
+    },
+    {
+      id: 3,
+      name: "The Treble Owl",
+      hint: "Route beneath the dampener, then tune both mallets to a low pitch (C4–F4) so the Treble Owl sleeps.",
+      startBay: { p0: { x: 60, y: 355 }, p1: { x: 200, y: 355 } },
+      leftTerrace: { p0: { x: 200, y: 355 }, p1: { x: 370, y: 430 } },
+      rightTerrace: { p0: { x: 910, y: 430 }, p1: { x: 1080, y: 355 } },
+      goalBay: { p0: { x: 1080, y: 355 }, p1: { x: 1220, y: 355 } },
+      goalX: 1155,
+      nodeA: { t: 0.25, angleDeg: -12, pitch: 6 },
+      nodeB: { t: 0.75, angleDeg: -10, pitch: 6 },
+      dampeners: [
+        { x: 640, y: 315, w: 58, h: 90, moveAxis: null }
+      ],
+      sentries: [
+        { x: 640, y: 455, radius: 135, band: "treble", name: "Treble Owl" }
+      ]
+    },
+    {
+      id: 4,
+      name: "Split Resonance",
+      hint: "Bridge high over the dampener—only middle F4 avoids waking both Bass & Treble sentries.",
+      startBay: { p0: { x: 60, y: 345 }, p1: { x: 195, y: 345 } },
+      leftTerrace: { p0: { x: 195, y: 345 }, p1: { x: 375, y: 425 } },
+      rightTerrace: { p0: { x: 905, y: 425 }, p1: { x: 1085, y: 345 } },
+      goalBay: { p0: { x: 1085, y: 345 }, p1: { x: 1220, y: 345 } },
+      goalX: 1155,
+      nodeA: { t: 0.5, angleDeg: 14, pitch: 0 },
+      nodeB: { t: 0.5, angleDeg: -14, pitch: 7 },
+      dampeners: [
+        { x: 640, y: 405, w: 56, h: 110, moveAxis: null }
+      ],
+      sentries: [
+        { x: 480, y: 325, radius: 125, band: "treble", name: "Treble Sentry" },
+        { x: 800, y: 325, radius: 125, band: "bass", name: "Bass Sentry" }
+      ]
+    },
+    {
+      id: 5,
+      name: "Pendulum Amphitheater",
+      hint: "Route high outside the Full-Band Sentinel's ring, then Strike as the moving dampener swings up clear.",
+      startBay: { p0: { x: 60, y: 420 }, p1: { x: 195, y: 420 } },
+      leftTerrace: { p0: { x: 195, y: 420 }, p1: { x: 375, y: 345 } },
+      rightTerrace: { p0: { x: 905, y: 345 }, p1: { x: 1085, y: 420 } },
+      goalBay: { p0: { x: 1085, y: 420 }, p1: { x: 1220, y: 420 } },
+      goalX: 1155,
+      nodeA: { t: 0.25, angleDeg: 16, pitch: 4 },
+      nodeB: { t: 0.75, angleDeg: -16, pitch: 2 },
+      dampeners: [
+        { x: 520, y: 445, w: 50, h: 82, moveAxis: null },
+        { x: 690, y: 278, w: 54, h: 74, moveAxis: "y", amp: 65, speed: 0.62, phase: 0 }
+      ],
+      sentries: [
+        { x: 640, y: 485, radius: 125, band: "all", name: "Full-Band Sentinel" }
+      ]
+    },
+    {
+      id: 6,
+      name: "Grand Percussion Finale",
+      hint: "Route high, lock both mallets to F4, and time your Strike when the pendulum baffle rises.",
+      startBay: { p0: { x: 55, y: 330 }, p1: { x: 185, y: 330 } },
+      leftTerrace: { p0: { x: 185, y: 330 }, p1: { x: 375, y: 415 } },
+      rightTerrace: { p0: { x: 905, y: 415 }, p1: { x: 1095, y: 330 } },
+      goalBay: { p0: { x: 1095, y: 330 }, p1: { x: 1225, y: 330 } },
+      goalX: 1160,
+      nodeA: { t: 0.72, angleDeg: -18, pitch: 7 },
+      nodeB: { t: 0.28, angleDeg: 20, pitch: 0 },
+      dampeners: [
+        { x: 525, y: 420, w: 52, h: 100, moveAxis: null },
+        { x: 765, y: 266, w: 52, h: 72, moveAxis: "y", amp: 66, speed: 0.64, phase: 1.1 }
+      ],
+      sentries: [
+        { x: 640, y: 485, radius: 120, band: "all", name: "Full-Band Sentinel" },
+        { x: 465, y: 315, radius: 125, band: "treble", name: "Treble Owl" },
+        { x: 835, y: 315, radius: 125, band: "bass", name: "Bass Drum Sentry" }
+      ]
+    }
+  ];
+
+  // ========================================================================
+  // 3. GEOMETRY & MATH HELPERS
+  // ========================================================================
+  function clamp(val, min, max) {
+    return Math.max(min, Math.min(max, val));
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function lerpPt(p0, p1, t) {
+    return { x: lerp(p0.x, p1.x, t), y: lerp(p0.y, p1.y, t) };
+  }
+
+  function dist(a, b) {
+    return Math.hypot(b.x - a.x, b.y - a.y);
+  }
+
+  function pointToSegmentDist(p, a, b) {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq === 0) return { dist: dist(p, a), t: 0, closest: { ...a } };
+    const t = clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq, 0, 1);
+    const closest = { x: a.x + t * dx, y: a.y + t * dy };
+    return { dist: dist(p, closest), t, closest };
+  }
+
+  // Liang-Barsky segment vs AABB intersection; returns hit fraction [0..1] or null
+  function segmentIntersectsRect(p0, p1, rect) {
+    const left = rect.x - rect.w / 2;
+    const right = rect.x + rect.w / 2;
+    const top = rect.y - rect.h / 2;
+    const bottom = rect.y + rect.h / 2;
+
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    let t0 = 0;
+    let t1 = 1;
+
+    const checks = [
+      [-dx, p0.x - left],
+      [dx, right - p0.x],
+      [-dy, p0.y - top],
+      [dy, bottom - p0.y]
+    ];
+
+    for (const [p, q] of checks) {
+      if (Math.abs(p) < 1e-8) {
+        if (q < 0) return null;
+      } else {
+        const r = q / p;
+        if (p < 0) {
+          if (r > t1) return null;
+          if (r > t0) t0 = r;
+        } else {
+          if (r < t0) return null;
+          if (r < t1) t1 = r;
+        }
+      }
+    }
+    return t0 <= t1 ? t0 : null;
+  }
+
+  function doesPitchTriggerSentry(pitchIndex, band) {
+    const noteBand = PITCH_SCALE[pitchIndex].band;
+    if (band === "all") return true;
+    return noteBand === band;
+  }
+
+  // ========================================================================
+  // 4. STORAGE & PROGRESSION
+  // ========================================================================
+  const STORAGE_KEY = "marimba_theodolite_progress_v1";
+
+  function loadProgress() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          unlocked: clamp(parsed.unlocked || 1, 1, LEVELS.length),
+          stars: parsed.stars || {}
+        };
+      }
+    } catch (_) {}
+    return { unlocked: 1, stars: {} };
+  }
+
+  function saveProgress(progress) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+    } catch (_) {}
+  }
+
+  // ========================================================================
+  // 5. MAIN GAME ENGINE
+  // ========================================================================
+  class MarimbaTheodoliteGame {
+    constructor() {
+      this.canvas = document.getElementById("gameCanvas");
+      this.ctx = this.canvas.getContext("2d");
+
+      this.audio = new MarimbaAudio();
+      this.progress = loadProgress();
+
+      // Viewport transform (world 1280x720 -> canvas pixels)
+      this.view = { scale: 1, offsetX: 0, offsetY: 0, dpr: 1, cssW: 1280, cssH: 720 };
+
+      // Game state
+      this.state = "TITLE"; // TITLE, PLAYING, CROSSING, FAIL, CLEAR, VICTORY
+      this.levelIndex = 0;
+      this.level = null;
+      this.activeNode = 0; // 0 = A (West), 1 = B (East)
+      this.nodes = [];
+      this.dampeners = [];
+      this.sentries = [];
+      this.automaton = null;
+      this.bridgePath = [];
+      this.particles = [];
+      this.ripples = [];
+      this.motes = [];
+      this.keys = new Set();
+
+      this.time = 0;
+      this.lastFrame = 0;
+      this.strikesThisStage = 0;
+      this.wasLocked = false;
+      this.failTimer = 0;
+      this.failMessage = "";
+      this.toastTimer = 0;
+
+      // Mouse interaction state
+      this.mouse = { x: 640, y: 360, down: false, dragMode: null, dragNode: -1 };
+
+      this.initMotes();
+      this.bindDOM();
+      this.buildMarimbaUI();
+      this.resizeCanvas();
+      this.loadLevel(0, false);
+
+      window.addEventListener("resize", () => this.resizeCanvas());
+      requestAnimationFrame((ts) => this.loop(ts));
+    }
+
+    initMotes() {
+      this.motes = [];
+      for (let i = 0; i < 42; i++) {
+        this.motes.push({
+          x: Math.random() * WORLD_W,
+          y: 60 + Math.random() * (WORLD_H - 120),
+          r: 0.9 + Math.random() * 2.1,
+          vx: (Math.random() - 0.5) * 10,
+          vy: -4 - Math.random() * 10,
+          alpha: 0.12 + Math.random() * 0.28
+        });
+      }
+    }
+
+    bindDOM() {
+      const $ = (id) => document.getElementById(id);
+      this.ui = {
+        hudTop: $("hudTop"),
+        hudBottom: $("hudBottom"),
+        levelNumber: $("levelNumber"),
+        levelTitle: $("levelTitle"),
+        hintChip: $("hintChip"),
+        pillSightA: $("pillSightA"),
+        pillSightB: $("pillSightB"),
+        pillPitch: $("pillPitch"),
+        pillPath: $("pillPath"),
+        btnNodeA: $("btnNodeA"),
+        btnNodeB: $("btnNodeB"),
+        readoutRail: $("readoutRail"),
+        readoutAngle: $("readoutAngle"),
+        marimbaKeys: $("marimbaKeys"),
+        btnStrike: $("btnStrike"),
+        toastBanner: $("toastBanner"),
+        overlayTitle: $("overlayTitle"),
+        overlayLevels: $("overlayLevels"),
+        overlayHelp: $("overlayHelp"),
+        overlayClear: $("overlayClear"),
+        overlayVictory: $("overlayVictory"),
+        levelGrid: $("levelGrid"),
+        clearStars: $("clearStars"),
+        clearTitle: $("clearTitle"),
+        clearStats: $("clearStats"),
+        victoryStats: $("victoryStats"),
+        btnMute: $("btnMute")
+      };
+
+      $("btnPlay").addEventListener("click", () => {
+        this.audio.ensureContext();
+        const startIdx = clamp(this.progress.unlocked - 1, 0, LEVELS.length - 1);
+        this.loadLevel(startIdx, true);
+      });
+      $("btnTitleLevels").addEventListener("click", () => this.openLevelSelect());
+      $("btnLevels").addEventListener("click", () => this.openLevelSelect());
+      $("btnCloseLevels").addEventListener("click", () => this.ui.overlayLevels.classList.add("hidden"));
+      $("btnHelp").addEventListener("click", () => this.ui.overlayHelp.classList.remove("hidden"));
+      $("btnCloseHelp").addEventListener("click", () => this.ui.overlayHelp.classList.add("hidden"));
+
+      $("btnReset").addEventListener("click", () => this.loadLevel(this.levelIndex, true));
+      $("btnMute").addEventListener("click", () => this.toggleMute());
+
+      $("btnNodeA").addEventListener("click", () => this.selectNode(0));
+      $("btnNodeB").addEventListener("click", () => this.selectNode(1));
+
+      $("btnRailDown").addEventListener("click", () => this.nudgeRail(-0.04));
+      $("btnRailUp").addEventListener("click", () => this.nudgeRail(0.04));
+      $("btnAngleCCW").addEventListener("click", () => this.nudgeAngle(-1.0));
+      $("btnAngleCW").addEventListener("click", () => this.nudgeAngle(1.0));
+      $("btnStrike").addEventListener("click", () => this.triggerStrike());
+
+      $("btnNextLevel").addEventListener("click", () => {
+        this.ui.overlayClear.classList.add("hidden");
+        if (this.levelIndex + 1 < LEVELS.length) {
+          this.loadLevel(this.levelIndex + 1, true);
+        } else {
+          this.showVictory();
+        }
+      });
+      $("btnReplayLevel").addEventListener("click", () => {
+        this.ui.overlayClear.classList.add("hidden");
+        this.loadLevel(this.levelIndex, true);
+      });
+      $("btnVictoryReplay").addEventListener("click", () => {
+        this.ui.overlayVictory.classList.add("hidden");
+        this.openLevelSelect();
+      });
+
+      // Keyboard controls
+      window.addEventListener("keydown", (e) => this.onKeyDown(e));
+      window.addEventListener("keyup", (e) => this.keys.delete(e.code));
+
+      // Canvas mouse & wheel controls
+      this.canvas.addEventListener("mousedown", (e) => this.onMouseDown(e));
+      window.addEventListener("mousemove", (e) => this.onMouseMove(e));
+      window.addEventListener("mouseup", () => this.onMouseUp());
+      this.canvas.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
+    }
+
+    buildMarimbaUI() {
+      this.ui.marimbaKeys.innerHTML = "";
+      PITCH_SCALE.forEach((p, idx) => {
+        const btn = document.createElement("button");
+        btn.className = `marimba-key band-${p.band}`;
+        btn.style.height = `${Math.round(p.heightPct * 0.34)}px`;
+        btn.textContent = p.name;
+        btn.title = `${p.name} (${Math.round(p.freq)} Hz · ${p.band.toUpperCase()})`;
+        btn.addEventListener("click", () => {
+          if (this.state !== "PLAYING") return;
+          this.setPitch(this.activeNode, idx, true);
+        });
+        this.ui.marimbaKeys.appendChild(btn);
+      });
+    }
+
+    resizeCanvas() {
+      const rect = this.canvas.parentElement.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      this.canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+
+      const scale = Math.min(rect.width / WORLD_W, rect.height / WORLD_H);
+      const offsetX = (rect.width - WORLD_W * scale) / 2;
+      const offsetY = (rect.height - WORLD_H * scale) / 2;
+
+      this.view = { scale, offsetX, offsetY, dpr, cssW: rect.width, cssH: rect.height };
+    }
+
+    screenToWorld(clientX, clientY) {
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      return {
+        x: (sx - this.view.offsetX) / this.view.scale,
+        y: (sy - this.view.offsetY) / this.view.scale
+      };
+    }
+
+    // ====================================================================
+    // 6. LEVEL LOADING & RESET
+    // ====================================================================
+    loadLevel(idx, enterPlaying = true) {
+      this.levelIndex = clamp(idx, 0, LEVELS.length - 1);
+      const def = LEVELS[this.levelIndex];
+      this.level = def;
+      this.activeNode = 0;
+      this.strikesThisStage = 0;
+      this.wasLocked = false;
+      this.particles = [];
+      this.ripples = [];
+      this.bridgePath = [];
+
+      this.nodes = [
+        {
+          id: 0,
+          label: "A",
+          facing: 1,
+          terrace: def.leftTerrace,
+          t: def.nodeA.t,
+          angleDeg: def.nodeA.angleDeg,
+          pitch: def.nodeA.pitch,
+          malletAnim: 0
+        },
+        {
+          id: 1,
+          label: "B",
+          facing: -1,
+          terrace: def.rightTerrace,
+          t: def.nodeB.t,
+          angleDeg: def.nodeB.angleDeg,
+          pitch: def.nodeB.pitch,
+          malletAnim: 0
+        }
+      ];
+
+      this.dampeners = def.dampeners.map((d) => ({
+        ...d,
+        baseX: d.x,
+        baseY: d.y,
+        hitFlash: 0
+      }));
+
+      this.sentries = def.sentries.map((s) => ({
+        ...s,
+        wakeLevel: 0,
+        awake: false,
+        pulse: 0
+      }));
+
+      this.resetAutomaton();
+
+      if (enterPlaying) {
+        this.state = "PLAYING";
+        this.ui.overlayTitle.classList.add("hidden");
+        this.ui.overlayLevels.classList.add("hidden");
+        this.ui.overlayClear.classList.add("hidden");
+        this.ui.overlayVictory.classList.add("hidden");
+        this.ui.hudTop.classList.remove("hidden");
+        this.ui.hudBottom.classList.remove("hidden");
+      }
+
+      this.ui.levelNumber.textContent = `STAGE ${def.id} / ${LEVELS.length}`;
+      this.ui.levelTitle.textContent = def.name;
+      this.ui.hintChip.textContent = def.hint;
+      this.syncHUD();
+    }
+
+    resetAutomaton() {
+      const sp = this.level.startBay.p0;
+      this.automaton = {
+        x: sp.x + 42,
+        y: sp.y - AUTOMATON_RADIUS,
+        vx: 0,
+        vy: 0,
+        rot: 0,
+        onGround: true,
+        freefall: false,
+        segIndex: 0
+      };
+    }
+
+    toggleMute() {
+      this.audio.muted = !this.audio.muted;
+      this.ui.btnMute.textContent = this.audio.muted ? "🔇" : "🔊";
+    }
+
+    openLevelSelect() {
+      this.ui.levelGrid.innerHTML = "";
+      LEVELS.forEach((lvl, i) => {
+        const unlocked = i + 1 <= this.progress.unlocked;
+        const stars = this.progress.stars[lvl.id] || 0;
+        const card = document.createElement("button");
+        card.className = "level-card";
+        card.disabled = !unlocked;
+        const starStr = "★".repeat(stars) + "☆".repeat(3 - stars);
+        card.innerHTML = `
+          <span class="lc-num">STAGE ${lvl.id}</span>
+          <span class="lc-title">${lvl.name}</span>
+          <span class="lc-stars">${unlocked ? starStr : "🔒 Locked"}</span>
+        `;
+        card.addEventListener("click", () => this.loadLevel(i, true));
+        this.ui.levelGrid.appendChild(card);
+      });
+      this.ui.overlayLevels.classList.remove("hidden");
+    }
+
+    showToast(msg, type = "info", duration = 2.4) {
+      this.ui.toastBanner.textContent = msg;
+      this.ui.toastBanner.className = `toast ${type}`;
+      this.toastTimer = duration;
+    }
+
+    // ====================================================================
+    // 7. NODE GEOMETRY & NETWORK ALIGNMENT EVALUATION
+    // ====================================================================
+    getNodeGeometry(node) {
+      const base = lerpPt(node.terrace.p0, node.terrace.p1, node.t);
+      const tdx = node.terrace.p1.x - node.terrace.p0.x;
+      const tdy = node.terrace.p1.y - node.terrace.p0.y;
+      const tLen = Math.hypot(tdx, tdy) || 1;
+      const tangent = { x: tdx / tLen, y: tdy / tLen };
+      // Upward normal in screen coords
+      const normal = { x: tangent.y, y: -tangent.x };
+      if (normal.y > 0) {
+        normal.x = -normal.x;
+        normal.y = -normal.y;
+      }
+      const prism = {
+        x: base.x + normal.x * PRISM_LIFT,
+        y: base.y + normal.y * PRISM_LIFT
+      };
+      const rad = (node.angleDeg * Math.PI) / 180;
+      const dir = {
+        x: node.facing * Math.cos(rad),
+        y: Math.sin(rad)
+      };
+      return { base, prism, dir, tangent, normal, tLen };
+    }
+
+    evaluateNetwork() {
+      const gA = this.getNodeGeometry(this.nodes[0]);
+      const gB = this.getNodeGeometry(this.nodes[1]);
+
+      const targetAngleA = (Math.atan2(gB.prism.y - gA.prism.y, gB.prism.x - gA.prism.x) * 180) / Math.PI;
+      const targetAngleB = (Math.atan2(gA.prism.y - gB.prism.y, gB.prism.x - gA.prism.x) * 180) / Math.PI;
+
+      const errA = Math.abs(this.nodes[0].angleDeg - targetAngleA);
+      const errB = Math.abs(this.nodes[1].angleDeg - targetAngleB);
+
+      const sightAOk = errA <= ALIGN_TOLERANCE_DEG;
+      const sightBOk = errB <= ALIGN_TOLERANCE_DEG;
+      const pitchMatch = this.nodes[0].pitch === this.nodes[1].pitch;
+
+      // Check dampener obstruction along straight line A.prism -> B.prism
+      let blockedBy = null;
+      let earliestT = 2;
+      for (const d of this.dampeners) {
+        const hitT = segmentIntersectsRect(gA.prism, gB.prism, d);
+        if (hitT !== null && hitT < earliestT) {
+          earliestT = hitT;
+          blockedBy = d;
+        }
+      }
+
+      // Check sentry overlap with the laser viaduct (and pitch band)
+      const triggeredSentries = [];
+      for (const s of this.sentries) {
+        const { dist: dSeg } = pointToSegmentDist(s, gA.prism, gB.prism);
+        const insideRing = dSeg <= s.radius;
+        if (insideRing) {
+          const trigA = doesPitchTriggerSentry(this.nodes[0].pitch, s.band);
+          const trigB = doesPitchTriggerSentry(this.nodes[1].pitch, s.band);
+          if (trigA || trigB) {
+            triggeredSentries.push(s);
+          }
+        }
+      }
+
+      const pathClear = !blockedBy;
+      const fullyLocked = sightAOk && sightBOk && pitchMatch && pathClear;
+
+      return {
+        gA,
+        gB,
+        targetAngleA,
+        targetAngleB,
+        errA,
+        errB,
+        sightAOk,
+        sightBOk,
+        pitchMatch,
+        blockedBy,
+        earliestT,
+        pathClear,
+        triggeredSentries,
+        fullyLocked
+      };
+    }
+
+    // ====================================================================
+    // 8. INPUT HANDLING (KEYBOARD + MOUSE)
+    // ====================================================================
+    selectNode(idx) {
+      this.activeNode = idx;
+      this.syncHUD();
+    }
+
+    nudgeRail(deltaT) {
+      if (this.state !== "PLAYING") return;
+      const node = this.nodes[this.activeNode];
+      node.t = clamp(node.t + deltaT, 0.04, 0.96);
+      this.syncHUD();
+    }
+
+    nudgeAngle(deltaDeg) {
+      if (this.state !== "PLAYING") return;
+      const node = this.nodes[this.activeNode];
+      node.angleDeg = clamp(node.angleDeg + deltaDeg, ANGLE_MIN, ANGLE_MAX);
+      this.syncHUD();
+    }
+
+    setPitch(nodeIdx, pitchIdx, playSound = true) {
+      const clamped = clamp(pitchIdx, 0, PITCH_SCALE.length - 1);
+      const node = this.nodes[nodeIdx];
+      if (node.pitch !== clamped || playSound) {
+        node.pitch = clamped;
+        node.malletAnim = 1.0;
+        if (playSound) {
+          this.audio.playMarimbaNote(PITCH_SCALE[clamped].freq, 0.16, 0.45);
+          const g = this.getNodeGeometry(node);
+          this.ripples.push({
+            x: g.prism.x,
+            y: g.prism.y,
+            r: 8,
+            maxR: 62,
+            color: PITCH_SCALE[clamped].color,
+            alpha: 0.7
+          });
+        }
+      }
+      this.syncHUD();
+    }
+
+    onKeyDown(e) {
+      if (e.code === "KeyM") {
+        this.toggleMute();
+        return;
+      }
+      if (e.code === "Escape") {
+        if (!this.ui.overlayHelp.classList.contains("hidden")) {
+          this.ui.overlayHelp.classList.add("hidden");
+        } else if (!this.ui.overlayLevels.classList.contains("hidden")) {
+          this.ui.overlayLevels.classList.add("hidden");
+        } else if (this.state === "PLAYING" || this.state === "CROSSING") {
+          this.openLevelSelect();
+        }
+        return;
+      }
+      if (e.code === "Slash" && e.shiftKey) {
+        this.ui.overlayHelp.classList.toggle("hidden");
+        return;
+      }
+
+      this.keys.add(e.code);
+
+      if (this.state === "TITLE" && (e.code === "Space" || e.code === "Enter")) {
+        e.preventDefault();
+        this.audio.ensureContext();
+        const startIdx = clamp(this.progress.unlocked - 1, 0, LEVELS.length - 1);
+        this.loadLevel(startIdx, true);
+        return;
+      }
+
+      if (this.state === "CLEAR" && (e.code === "Space" || e.code === "Enter")) {
+        e.preventDefault();
+        this.ui.overlayClear.classList.add("hidden");
+        if (this.levelIndex + 1 < LEVELS.length) {
+          this.loadLevel(this.levelIndex + 1, true);
+        } else {
+          this.showVictory();
+        }
+        return;
+      }
+
+      if (this.state !== "PLAYING" && this.state !== "CROSSING" && this.state !== "FAIL") return;
+
+      if (e.code === "KeyR") {
+        this.loadLevel(this.levelIndex, true);
+        return;
+      }
+
+      if (this.state !== "PLAYING") return;
+
+      if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
+        e.preventDefault();
+      }
+
+      if (e.code === "Tab") {
+        e.preventDefault();
+        this.selectNode(this.activeNode === 0 ? 1 : 0);
+      } else if (e.code === "Digit1") {
+        this.selectNode(0);
+      } else if (e.code === "Digit2") {
+        this.selectNode(1);
+      } else if (e.code === "KeyW" || e.code === "ArrowUp") {
+        e.preventDefault();
+        this.setPitch(this.activeNode, this.nodes[this.activeNode].pitch + 1, true);
+      } else if (e.code === "KeyS" || e.code === "ArrowDown") {
+        e.preventDefault();
+        this.setPitch(this.activeNode, this.nodes[this.activeNode].pitch - 1, true);
+      } else if (e.code === "Space" || e.code === "Enter") {
+        e.preventDefault();
+        this.triggerStrike();
+      }
+    }
+
+    onMouseDown(e) {
+      if (this.state !== "PLAYING") return;
+      this.audio.ensureContext();
+      const pt = this.screenToWorld(e.clientX, e.clientY);
+      this.mouse.x = pt.x;
+      this.mouse.y = pt.y;
+      this.mouse.down = true;
+
+      // Check if clicking near either Node A or Node B
+      for (let i = 0; i < 2; i++) {
+        const g = this.getNodeGeometry(this.nodes[i]);
+        if (dist(pt, g.base) <= 28) {
+          this.selectNode(i);
+          this.mouse.dragMode = "rail";
+          this.mouse.dragNode = i;
+          return;
+        }
+        if (dist(pt, g.prism) <= 42) {
+          this.selectNode(i);
+          this.mouse.dragMode = "aim";
+          this.mouse.dragNode = i;
+          return;
+        }
+      }
+
+      // Otherwise drag-aim the currently selected node
+      this.mouse.dragMode = "aim";
+      this.mouse.dragNode = this.activeNode;
+      this.aimNodeToward(this.activeNode, pt);
+    }
+
+    onMouseMove(e) {
+      const pt = this.screenToWorld(e.clientX, e.clientY);
+      this.mouse.x = pt.x;
+      this.mouse.y = pt.y;
+      if (!this.mouse.down || this.state !== "PLAYING") return;
+
+      const idx = this.mouse.dragNode;
+      if (idx < 0) return;
+
+      if (this.mouse.dragMode === "rail") {
+        const terr = this.nodes[idx].terrace;
+        const { t } = pointToSegmentDist(pt, terr.p0, terr.p1);
+        this.nodes[idx].t = clamp(t, 0.04, 0.96);
+        this.syncHUD();
+      } else if (this.mouse.dragMode === "aim") {
+        this.aimNodeToward(idx, pt);
+      }
+    }
+
+    onMouseUp() {
+      this.mouse.down = false;
+      this.mouse.dragMode = null;
+      this.mouse.dragNode = -1;
+    }
+
+    onWheel(e) {
+      if (this.state !== "PLAYING") return;
+      e.preventDefault();
+      const dir = e.deltaY < 0 ? 1 : -1;
+      const node = this.nodes[this.activeNode];
+      this.setPitch(this.activeNode, node.pitch + dir, true);
+    }
+
+    aimNodeToward(nodeIdx, worldPt) {
+      const node = this.nodes[nodeIdx];
+      const g = this.getNodeGeometry(node);
+      const dx = (worldPt.x - g.prism.x) * node.facing;
+      const dy = worldPt.y - g.prism.y;
+      if (dx > 8) {
+        let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+        // Subtle magnetic snap when within 1.1 deg of partner prism
+        const partner = this.getNodeGeometry(this.nodes[1 - nodeIdx]);
+        const pdx = (partner.prism.x - g.prism.x) * node.facing;
+        const pdy = partner.prism.y - g.prism.y;
+        const targetDeg = (Math.atan2(pdy, pdx) * 180) / Math.PI;
+        if (Math.abs(deg - targetDeg) < 1.1) {
+          deg = targetDeg;
+        }
+        node.angleDeg = clamp(deg, ANGLE_MIN, ANGLE_MAX);
+        this.syncHUD();
+      }
+    }
+
+    // ====================================================================
+    // 9. STRIKE, BRIDGE CONSTRUCTION & AUTOMATON PHYSICS
+    // ====================================================================
+    triggerStrike() {
+      if (this.state !== "PLAYING") return;
+      this.strikesThisStage++;
+
+      const net = this.evaluateNetwork();
+      this.nodes[0].malletAnim = 1.0;
+      this.nodes[1].malletAnim = 1.0;
+
+      // Check alignment & pitch first
+      if (!net.sightAOk || !net.sightBOk) {
+        this.audio.playDampenerThud();
+        const msg = !net.sightAOk && !net.sightBOk
+          ? "Sightlines unaligned — aim both nodes at each other's prism."
+          : !net.sightAOk
+            ? "West Node (A) must aim directly at East Node (B)."
+            : "East Node (B) must aim directly at West Node (A).";
+        this.showToast(msg, "error");
+        return;
+      }
+
+      if (!net.pitchMatch) {
+        this.audio.playMarimbaNote(PITCH_SCALE[this.nodes[0].pitch].freq, 0.16, 0.35);
+        setTimeout(() => this.audio.playMarimbaNote(PITCH_SCALE[this.nodes[1].pitch].freq, 0.16, 0.35), 90);
+        this.showToast("Pitch mismatch — tune both mallets to the same note!", "error");
+        return;
+      }
+
+      if (net.blockedBy) {
+        this.audio.playDampenerThud();
+        net.blockedBy.hitFlash = 1.0;
+        const hitPt = lerpPt(net.gA.prism, net.gB.prism, net.earliestT);
+        this.spawnBurst(hitPt.x, hitPt.y, "#9a6bff", 18);
+        this.ripples.push({ x: hitPt.x, y: hitPt.y, r: 8, maxR: 75, color: "#9a6bff", alpha: 0.85 });
+        this.showToast("Beam absorbed by Acoustic Dampener! Re-route or time your strike.", "error");
+        return;
+      }
+
+      // Fire harmonic viaduct!
+      const note = PITCH_SCALE[this.nodes[0].pitch];
+      this.audio.playViaductStrike(note.freq);
+      this.ripples.push({ x: net.gA.prism.x, y: net.gA.prism.y, r: 10, maxR: 130, color: note.color, alpha: 0.85 });
+      this.ripples.push({ x: net.gB.prism.x, y: net.gB.prism.y, r: 10, maxR: 130, color: note.color, alpha: 0.85 });
+
+      // Check if any Sound-Sensitive Sentry wakes up
+      if (net.triggeredSentries.length > 0) {
+        for (const s of net.triggeredSentries) {
+          s.awake = true;
+          s.wakeLevel = 1.0;
+          s.pulse = 1.0;
+          this.ripples.push({ x: s.x, y: s.y, r: 12, maxR: s.radius * 1.25, color: "#ff4d6d", alpha: 0.95 });
+        }
+        this.audio.playSentryAlarm();
+        this.state = "FAIL";
+        this.failTimer = 1.35;
+        this.failMessage = `${net.triggeredSentries[0].name} awakened! Adjust pitch or route clear.`;
+        this.showToast(this.failMessage, "error", 2.6);
+        return;
+      }
+
+      // Build continuous walkable polyline across the amphitheater & straight laser viaduct!
+      this.bridgePath = this.buildWalkablePath(net.gA, net.gB);
+      this.resetAutomaton();
+      this.automaton.segIndex = 0;
+      this.state = "CROSSING";
+      this.showToast("Laser Viaduct Locked — Automaton Crossing!", "success", 2.0);
+    }
+
+    buildWalkablePath(gA, gB) {
+      const def = this.level;
+      const pts = [];
+      pts.push({ ...def.startBay.p0, kind: "stone" });
+      pts.push({ ...def.startBay.p1, kind: "stone" });
+
+      // Approach along left terrace to A's abutment ramp
+      const distToA = dist(def.leftTerrace.p0, gA.base);
+      if (distToA > RAMP_RUN) {
+        const rampStartA = {
+          x: gA.base.x - gA.tangent.x * RAMP_RUN,
+          y: gA.base.y - gA.tangent.y * RAMP_RUN,
+          kind: "stone"
+        };
+        pts.push(rampStartA);
+      }
+      pts.push({ ...gA.prism, kind: "laser" });
+      pts.push({ ...gB.prism, kind: "laser" });
+
+      // Exit abutment ramp onto right terrace
+      const distFromB = dist(gB.base, def.rightTerrace.p1);
+      if (distFromB > RAMP_RUN) {
+        const rampEndB = {
+          x: gB.base.x + gB.tangent.x * RAMP_RUN,
+          y: gB.base.y + gB.tangent.y * RAMP_RUN,
+          kind: "stone"
+        };
+        pts.push(rampEndB);
+      }
+      pts.push({ ...def.rightTerrace.p1, kind: "stone" });
+      pts.push({ ...def.goalBay.p1, kind: "stone" });
+
+      return pts;
+    }
+
+    spawnBurst(x, y, color, count = 14) {
+      for (let i = 0; i < count; i++) {
+        const a = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+        const sp = 55 + Math.random() * 145;
+        this.particles.push({
+          x,
+          y,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp - 30,
+          life: 0.45 + Math.random() * 0.45,
+          maxLife: 0.9,
+          r: 2 + Math.random() * 3,
+          color
+        });
+      }
+    }
+
+    // ====================================================================
+    // 10. MAIN UPDATE LOOP
+    // ====================================================================
+    loop(ts) {
+      if (!this.lastFrame) this.lastFrame = ts;
+      const dt = Math.min((ts - this.lastFrame) / 1000, 0.05);
+      this.lastFrame = ts;
+
+      this.update(dt);
+      this.render();
+      requestAnimationFrame((t) => this.loop(t));
+    }
+
+    update(dt) {
+      this.time += dt;
+
+      // Update ambient dust motes
+      for (const m of this.motes) {
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
+        if (m.y < 50) {
+          m.y = WORLD_H - 60;
+          m.x = Math.random() * WORLD_W;
+        }
+        if (m.x < 0) m.x = WORLD_W;
+        if (m.x > WORLD_W) m.x = 0;
+      }
+
+      // Update moving Acoustic Dampeners
+      for (const d of this.dampeners) {
+        if (d.moveAxis === "y") {
+          d.y = d.baseY + Math.sin(this.time * d.speed + d.phase) * d.amp;
+        } else if (d.moveAxis === "x") {
+          d.x = d.baseX + Math.sin(this.time * d.speed + d.phase) * d.amp;
+        }
+        if (d.hitFlash > 0) d.hitFlash = Math.max(0, d.hitFlash - dt * 2.5);
+      }
+
+      // Decay mallet animations
+      for (const n of this.nodes) {
+        if (n.malletAnim > 0) n.malletAnim = Math.max(0, n.malletAnim - dt * 3.5);
+      }
+
+      // Update particles & ripples
+      for (let i = this.particles.length - 1; i >= 0; i--) {
+        const p = this.particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 260 * dt;
+        p.life -= dt;
+        if (p.life <= 0) this.particles.splice(i, 1);
+      }
+      for (let i = this.ripples.length - 1; i >= 0; i--) {
+        const r = this.ripples[i];
+        r.r += (r.maxR - r.r) * Math.min(1, dt * 4.5) + 45 * dt;
+        r.alpha -= dt * 0.95;
+        if (r.alpha <= 0 || r.r >= r.maxR) this.ripples.splice(i, 1);
+      }
+
+      // Toast countdown
+      if (this.toastTimer > 0) {
+        this.toastTimer -= dt;
+        if (this.toastTimer <= 0) {
+          this.ui.toastBanner.classList.add("hidden");
+        }
+      }
+
+      // Continuous keyboard controls while PLAYING
+      if (this.state === "PLAYING") {
+        let changed = false;
+        const node = this.nodes[this.activeNode];
+
+        // Slide along terrace rail (A/D)
+        const railSpeed = 0.48;
+        if (this.keys.has("KeyA")) {
+          node.t = clamp(node.t - railSpeed * dt, 0.04, 0.96);
+          changed = true;
+        }
+        if (this.keys.has("KeyD")) {
+          node.t = clamp(node.t + railSpeed * dt, 0.04, 0.96);
+          changed = true;
+        }
+
+        // Sight angle rotation (Left/Right or J/L)
+        const fine = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+        const angSpeed = fine ? 14 : 46;
+        if (this.keys.has("ArrowLeft") || this.keys.has("KeyJ")) {
+          node.angleDeg = clamp(node.angleDeg - angSpeed * dt * node.facing, ANGLE_MIN, ANGLE_MAX);
+          changed = true;
+        }
+        if (this.keys.has("ArrowRight") || this.keys.has("KeyL")) {
+          node.angleDeg = clamp(node.angleDeg + angSpeed * dt * node.facing, ANGLE_MIN, ANGLE_MAX);
+          changed = true;
+        }
+
+        if (changed) this.syncHUD();
+
+        // Check newly achieved full collimation lock chime
+        const net = this.evaluateNetwork();
+        if (net.fullyLocked && !this.wasLocked) {
+          this.audio.playLockChime(PITCH_SCALE[this.nodes[0].pitch].freq);
+        }
+        this.wasLocked = net.fullyLocked;
+        this.updateStatusPills(net);
+      }
+
+      // Crossing simulation
+      if (this.state === "CROSSING") {
+        this.updateCrossing(dt);
+      }
+
+      // Fail recovery timer
+      if (this.state === "FAIL") {
+        if (this.automaton.freefall) {
+          this.automaton.vy += GRAVITY * dt;
+          this.automaton.x += this.automaton.vx * dt;
+          this.automaton.y += this.automaton.vy * dt;
+          this.automaton.rot += dt * 4;
+        }
+        this.failTimer -= dt;
+        if (this.failTimer <= 0) {
+          this.state = "PLAYING";
+          this.bridgePath = [];
+          this.resetAutomaton();
+          for (const s of this.sentries) {
+            s.awake = false;
+            s.wakeLevel = 0;
+          }
+          this.syncHUD();
+        }
+      }
+    }
+
+    updateCrossing(dt) {
+      const a = this.automaton;
+
+      // Live check: did a moving Acoustic Dampener swing into the active laser viaduct while still crossing it?
+      const gA = this.getNodeGeometry(this.nodes[0]);
+      const gB = this.getNodeGeometry(this.nodes[1]);
+      if (a.x < gB.prism.x) {
+        for (const d of this.dampeners) {
+          const hitT = segmentIntersectsRect(gA.prism, gB.prism, d);
+          if (hitT !== null) {
+            d.hitFlash = 1.0;
+            const hitPt = lerpPt(gA.prism, gB.prism, hitT);
+            this.spawnBurst(hitPt.x, hitPt.y, "#9a6bff", 22);
+            this.audio.playDampenerThud();
+            this.bridgePath = [];
+            a.freefall = true;
+            a.vx = 60;
+            a.vy = -40;
+            this.state = "FAIL";
+            this.failTimer = 1.35;
+            this.showToast("Moving Acoustic Dampener severed the viaduct!", "error", 2.4);
+            return;
+          }
+        }
+      }
+
+      // Advance along walkable polyline
+      const pts = this.bridgePath;
+      if (a.segIndex >= pts.length - 1) {
+        this.completeStage();
+        return;
+      }
+
+      let remaining = AUTOMATON_SPEED * dt;
+      while (remaining > 0 && a.segIndex < pts.length - 1) {
+        const p0 = pts[a.segIndex];
+        const p1 = pts[a.segIndex + 1];
+        const segDx = p1.x - p0.x;
+        const segDy = p1.y - p0.y;
+        const segLen = Math.hypot(segDx, segDy) || 1;
+        const ux = segDx / segLen;
+        const uy = segDy / segLen;
+
+        // Slight slope acceleration/deceleration for authentic rolling feel
+        const slopeFactor = clamp(1 + uy * 0.45, 0.72, 1.45);
+        const step = remaining * slopeFactor;
+
+        // Track surface contact point directly on segment
+        const surfX = a.x;
+        const surfY = a.y + AUTOMATON_RADIUS;
+        const distLeft = Math.hypot(p1.x - surfX, p1.y - surfY);
+
+        if (step >= distLeft) {
+          a.x = p1.x;
+          a.y = p1.y - AUTOMATON_RADIUS;
+          a.segIndex++;
+          remaining -= distLeft / slopeFactor;
+        } else {
+          a.x = surfX + ux * step;
+          a.y = surfY + uy * step - AUTOMATON_RADIUS;
+          remaining = 0;
+        }
+        a.rot += (step / AUTOMATON_RADIUS);
+
+        // Emit subtle laser trail sparks on laser segments
+        if (p0.kind === "laser" && Math.random() < 0.35) {
+          this.particles.push({
+            x: a.x,
+            y: a.y + AUTOMATON_RADIUS,
+            vx: (Math.random() - 0.5) * 35,
+            vy: -15 - Math.random() * 25,
+            life: 0.35,
+            maxLife: 0.35,
+            r: 2,
+            color: PITCH_SCALE[this.nodes[0].pitch].color
+          });
+        }
+      }
+
+      if (a.x >= this.level.goalX) {
+        this.completeStage();
+      }
+    }
+
+    completeStage() {
+      this.state = "CLEAR";
+      this.audio.playStageClear();
+      this.spawnBurst(this.level.goalX, this.level.goalBay.p0.y - 36, "#ffd983", 28);
+
+      const net = this.evaluateNetwork();
+      const maxErr = Math.max(net.errA, net.errB);
+      let stars = 1;
+      if (this.strikesThisStage <= 1) stars = 2;
+      if (this.strikesThisStage <= 1 && maxErr <= PERFECT_TOLERANCE_DEG) stars = 3;
+
+      const prev = this.progress.stars[this.level.id] || 0;
+      this.progress.stars[this.level.id] = Math.max(prev, stars);
+      this.progress.unlocked = Math.max(this.progress.unlocked, Math.min(LEVELS.length, this.level.id + 1));
+      saveProgress(this.progress);
+
+      this.ui.clearStars.textContent = "★".repeat(stars) + "☆".repeat(3 - stars);
+      this.ui.clearTitle.textContent = `${this.level.name} — Harmonized!`;
+      this.ui.clearStats.textContent = `Strikes: ${this.strikesThisStage} · Collimation Error: ${maxErr.toFixed(2)}° · Note: ${PITCH_SCALE[this.nodes[0].pitch].name}`;
+      const btnNext = document.getElementById("btnNextLevel");
+      btnNext.textContent = this.levelIndex + 1 < LEVELS.length ? "Next Amphitheater →" : "Claim Mastery ✦";
+      this.ui.overlayClear.classList.remove("hidden");
+    }
+
+    showVictory() {
+      this.state = "VICTORY";
+      const totalStars = LEVELS.reduce((sum, l) => sum + (this.progress.stars[l.id] || 0), 0);
+      this.ui.victoryStats.textContent = `You aligned every two-node marimba network, bridged all six chasms, and earned ${totalStars} / ${LEVELS.length * 3} acoustic resonance stars.`;
+      this.ui.overlayVictory.classList.remove("hidden");
+    }
+
+    // ====================================================================
+    // 11. HUD SYNCHRONIZATION
+    // ====================================================================
+    syncHUD() {
+      const node = this.nodes[this.activeNode];
+      const partner = this.nodes[1 - this.activeNode];
+
+      this.ui.btnNodeA.classList.toggle("active", this.activeNode === 0);
+      this.ui.btnNodeB.classList.toggle("active", this.activeNode === 1);
+      this.ui.readoutRail.textContent = `${Math.round(node.t * 100)}%`;
+      this.ui.readoutAngle.textContent = `${node.angleDeg >= 0 ? "+" : ""}${node.angleDeg.toFixed(1)}°`;
+
+      const keyBtns = this.ui.marimbaKeys.children;
+      for (let i = 0; i < keyBtns.length; i++) {
+        keyBtns[i].classList.toggle("active", i === node.pitch);
+        keyBtns[i].classList.toggle("partner-match", i === partner.pitch);
+      }
+
+      const net = this.evaluateNetwork();
+      this.updateStatusPills(net);
+    }
+
+    updateStatusPills(net) {
+      this.setPill(this.ui.pillSightA, net.sightAOk, false);
+      this.setPill(this.ui.pillSightB, net.sightBOk, false);
+      this.setPill(this.ui.pillPitch, net.pitchMatch, false);
+      this.setPill(this.ui.pillPath, net.pathClear && net.triggeredSentries.length === 0, !net.pathClear || net.triggeredSentries.length > 0);
+
+      const ready = net.fullyLocked && net.triggeredSentries.length === 0;
+      this.ui.btnStrike.classList.toggle("not-ready", !ready);
+    }
+
+    setPill(el, ok, warn) {
+      el.classList.toggle("ok", !!ok && !warn);
+      el.classList.toggle("warn", !!warn);
+    }
+
+    // ====================================================================
+    // 12. CANVAS RENDERING (AMPHITHEATER, INSTRUMENTS, VIADUCT, SENTRIES)
+    // ====================================================================
+    render() {
+      const { ctx } = this;
+      const { dpr, cssW, cssH, scale, offsetX, offsetY } = this.view;
+
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Fill letterbox / outer frame
+      ctx.fillStyle = "#080a10";
+      ctx.fillRect(0, 0, cssW, cssH);
+
+      ctx.translate(offsetX, offsetY);
+      ctx.scale(scale, scale);
+
+      // Clip to logical arena
+      ctx.beginPath();
+      ctx.rect(0, 0, WORLD_W, WORLD_H);
+      ctx.clip();
+
+      this.drawAmphitheaterBackground(ctx);
+      this.drawChasmAndTerraces(ctx);
+      this.drawGoalArch(ctx);
+      this.drawSentries(ctx);
+      this.drawDampeners(ctx);
+
+      const net = this.evaluateNetwork();
+      this.drawSightlinesAndBridge(ctx, net);
+      this.drawTheodolite(ctx, this.nodes[0], net.gA, net.sightAOk);
+      this.drawTheodolite(ctx, this.nodes[1], net.gB, net.sightBOk);
+      this.drawAutomaton(ctx);
+      this.drawEffects(ctx);
+
+      ctx.restore();
+    }
+
+    drawAmphitheaterBackground(ctx) {
+      const grad = ctx.createLinearGradient(0, 0, 0, WORLD_H);
+      grad.addColorStop(0, "#101424");
+      grad.addColorStop(0.58, "#181c2c");
+      grad.addColorStop(1, "#09080f");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+
+      // Distant concentric amphitheater stone tiers
+      ctx.save();
+      for (let ring = 0; ring < 6; ring++) {
+        const ry = 220 + ring * 44;
+        ctx.beginPath();
+        ctx.ellipse(WORLD_W / 2, 540, 560 - ring * 55, ry, 0, Math.PI, Math.PI * 2);
+        ctx.strokeStyle = `rgba(212, 168, 79, ${0.045 + ring * 0.012})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      // Fluted amphitheater columns
+      const colXs = [115, 240, 1040, 1165];
+      for (const cx of colXs) {
+        const cGrad = ctx.createLinearGradient(cx - 18, 0, cx + 18, 0);
+        cGrad.addColorStop(0, "rgba(255,255,255,0.02)");
+        cGrad.addColorStop(0.5, "rgba(212,168,79,0.06)");
+        cGrad.addColorStop(1, "rgba(0,0,0,0.18)");
+        ctx.fillStyle = cGrad;
+        ctx.fillRect(cx - 16, 70, 32, 370);
+      }
+
+      // Ambient dust motes
+      for (const m of this.motes) {
+        ctx.fillStyle = `rgba(255, 224, 150, ${m.alpha})`;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    drawChasmAndTerraces(ctx) {
+      const def = this.level;
+
+      // Chasm abyss mist
+      const mist = ctx.createLinearGradient(0, ABYSS_Y - 120, 0, WORLD_H);
+      mist.addColorStop(0, "rgba(18, 12, 28, 0)");
+      mist.addColorStop(0.65, "rgba(42, 18, 48, 0.55)");
+      mist.addColorStop(1, "rgba(12, 6, 18, 0.96)");
+      ctx.fillStyle = mist;
+      ctx.fillRect(0, ABYSS_Y - 120, WORLD_W, WORLD_H - (ABYSS_Y - 120));
+
+      // Subtle abyss hazard spikes along chasm floor
+      ctx.fillStyle = "#1c1326";
+      ctx.beginPath();
+      ctx.moveTo(220, WORLD_H);
+      for (let x = 220; x <= 1060; x += 28) {
+        ctx.lineTo(x + 14, ABYSS_Y + 12 + Math.sin(x * 0.1 + this.time) * 4);
+        ctx.lineTo(x + 28, ABYSS_Y + 38);
+      }
+      ctx.lineTo(1060, WORLD_H);
+      ctx.closePath();
+      ctx.fill();
+
+      // Left Cliff & Terrace
+      this.drawCliffMass(ctx, [
+        { x: 0, y: def.startBay.p0.y },
+        def.startBay.p0,
+        def.startBay.p1,
+        def.leftTerrace.p1,
+        { x: def.leftTerrace.p1.x - 16, y: WORLD_H },
+        { x: 0, y: WORLD_H }
+      ]);
+
+      // Right Cliff & Terrace
+      this.drawCliffMass(ctx, [
+        def.rightTerrace.p0,
+        def.rightTerrace.p1,
+        def.goalBay.p1,
+        { x: WORLD_W, y: def.goalBay.p1.y },
+        { x: WORLD_W, y: WORLD_H },
+        { x: def.rightTerrace.p0.x + 16, y: WORLD_H }
+      ]);
+
+      // Highlight brass rail grooves on both terraces
+      this.drawTerraceRail(ctx, def.leftTerrace, "#4bf2d4");
+      this.drawTerraceRail(ctx, def.rightTerrace, "#ffd983");
+    }
+
+    drawCliffMass(ctx, pts) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.closePath();
+
+      const g = ctx.createLinearGradient(0, 300, 0, WORLD_H);
+      g.addColorStop(0, "#383444");
+      g.addColorStop(0.2, "#262332");
+      g.addColorStop(1, "#12101a");
+      ctx.fillStyle = g;
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(212, 168, 79, 0.4)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawTerraceRail(ctx, terrace, accent) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(terrace.p0.x, terrace.p0.y);
+      ctx.lineTo(terrace.p1.x, terrace.p1.y);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 4;
+      ctx.globalAlpha = 0.65;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawGoalArch(ctx) {
+      const gx = this.level.goalX;
+      const gy = this.level.goalBay.p0.y;
+      ctx.save();
+      // Glowing acoustic arch
+      const pulse = 0.7 + 0.3 * Math.sin(this.time * 3);
+      ctx.strokeStyle = `rgba(255, 217, 131, ${0.7 * pulse})`;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(gx, gy - 26, 26, Math.PI, 0);
+      ctx.lineTo(gx + 26, gy);
+      ctx.moveTo(gx - 26, gy - 26);
+      ctx.lineTo(gx - 26, gy);
+      ctx.stroke();
+
+      // Inner chime crystal
+      ctx.fillStyle = "#4bf2d4";
+      ctx.shadowColor = "#4bf2d4";
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy - 44);
+      ctx.lineTo(gx + 8, gy - 28);
+      ctx.lineTo(gx, gy - 12);
+      ctx.lineTo(gx - 8, gy - 28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawDampeners(ctx) {
+      for (const d of this.dampeners) {
+        ctx.save();
+        // Track line for oscillating dampeners
+        if (d.moveAxis === "y") {
+          ctx.strokeStyle = "rgba(154, 107, 255, 0.25)";
+          ctx.setLineDash([4, 6]);
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(d.baseX, d.baseY - d.amp - d.h / 2);
+          ctx.lineTo(d.baseX, d.baseY + d.amp + d.h / 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        const x0 = d.x - d.w / 2;
+        const y0 = d.y - d.h / 2;
+        const grad = ctx.createLinearGradient(x0, y0, x0 + d.w, y0 + d.h);
+        grad.addColorStop(0, d.hitFlash > 0 ? "#61398f" : "#2e243d");
+        grad.addColorStop(1, "#161120");
+        ctx.fillStyle = grad;
+        ctx.strokeStyle = d.hitFlash > 0 ? "#c896ff" : "#735499";
+        ctx.lineWidth = 2.5;
+
+        ctx.beginPath();
+        ctx.roundRect(x0, y0, d.w, d.h, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        // Acoustic felt ribs
+        ctx.strokeStyle = "rgba(180, 140, 230, 0.3)";
+        ctx.lineWidth = 1.5;
+        for (let ry = y0 + 12; ry < y0 + d.h - 10; ry += 10) {
+          ctx.beginPath();
+          ctx.moveTo(x0 + 8, ry);
+          ctx.lineTo(x0 + d.w - 8, ry);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = "#bda3e0";
+        ctx.font = "bold 9px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("DAMPENER", d.x, y0 - 6);
+        ctx.restore();
+      }
+    }
+
+    drawSentries(ctx) {
+      const net = this.evaluateNetwork();
+      for (const s of this.sentries) {
+        const warned = net.triggeredSentries.includes(s);
+        const bandColor = s.band === "treble" ? "#ff8c6b" : s.band === "bass" ? "#6ba4ff" : "#ff4d6d";
+
+        ctx.save();
+        // Listening radius ring
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+        ctx.fillStyle = warned || s.awake
+          ? "rgba(255, 77, 109, 0.14)"
+          : "rgba(255, 255, 255, 0.03)";
+        ctx.fill();
+        ctx.setLineDash([6, 6]);
+        ctx.strokeStyle = warned || s.awake ? "#ff4d6d" : bandColor;
+        ctx.lineWidth = warned || s.awake ? 2.5 : 1.5;
+        ctx.globalAlpha = warned || s.awake ? 0.9 : 0.45;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+
+        // Sentry body (stone/brass owl-bell)
+        ctx.fillStyle = s.awake ? "#4a1928" : "#252636";
+        ctx.strokeStyle = s.awake ? "#ff4d6d" : bandColor;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 20, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Eyes: closed sleepy crescent vs wide awake crimson
+        ctx.strokeStyle = s.awake ? "#ff8fa3" : "#d4a84f";
+        ctx.lineWidth = 2.2;
+        if (s.awake || warned) {
+          ctx.fillStyle = "#ff4d6d";
+          ctx.beginPath();
+          ctx.arc(s.x - 6, s.y - 2, 3.5, 0, Math.PI * 2);
+          ctx.arc(s.x + 6, s.y - 2, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(s.x - 6, s.y - 2, 4, 0.15 * Math.PI, 0.85 * Math.PI);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(s.x + 6, s.y - 2, 4, 0.15 * Math.PI, 0.85 * Math.PI);
+          ctx.stroke();
+        }
+
+        // Band Label
+        const label = s.band === "treble" ? "TREBLE (G4–C5)" : s.band === "bass" ? "BASS (C4–E4)" : "ALL-BAND";
+        ctx.fillStyle = warned || s.awake ? "#ff8fa3" : bandColor;
+        ctx.font = "bold 10px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(label, s.x, s.y + 34);
+        ctx.restore();
+      }
+    }
+
+    drawSightlinesAndBridge(ctx, net) {
+      const { gA, gB } = net;
+      const pitchColor = PITCH_SCALE[this.nodes[0].pitch].color;
+
+      // Solid Laser Viaduct when CROSSING
+      if (this.state === "CROSSING" && this.bridgePath.length > 0) {
+        ctx.save();
+        ctx.strokeStyle = pitchColor;
+        ctx.shadowColor = pitchColor;
+        ctx.shadowBlur = 22;
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(gA.prism.x, gA.prism.y);
+        ctx.lineTo(gB.prism.x, gB.prism.y);
+        ctx.stroke();
+
+        // Bright white core
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+
+      // Otherwise draw live optical surveying sightlines from Node A and Node B
+      const rayLen = 820;
+      const drawRay = (prism, dir, color, isAligned) => {
+        const end = { x: prism.x + dir.x * rayLen, y: prism.y + dir.y * rayLen };
+        let clippedEnd = end;
+        let minT = 1;
+        for (const d of this.dampeners) {
+          const hitT = segmentIntersectsRect(prism, end, d);
+          if (hitT !== null && hitT < minT) {
+            minT = hitT;
+            clippedEnd = lerpPt(prism, end, hitT);
+          }
+        }
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(prism.x, prism.y);
+        ctx.lineTo(clippedEnd.x, clippedEnd.y);
+        ctx.setLineDash(isAligned ? [] : [8, 7]);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isAligned ? 2.5 : 1.6;
+        ctx.globalAlpha = isAligned ? 0.72 : 0.45;
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      drawRay(gA.prism, gA.dir, net.sightAOk ? "#4bf2d4" : "#80d8ff", net.sightAOk);
+      drawRay(gB.prism, gB.dir, net.sightBOk ? "#4bf2d4" : "#ffd983", net.sightBOk);
+
+      // Preview locked span when both nodes are aligned & pitch matched
+      if (net.sightAOk && net.sightBOk) {
+        ctx.save();
+        const spanEnd = net.blockedBy ? lerpPt(gA.prism, gB.prism, net.earliestT) : gB.prism;
+        ctx.beginPath();
+        ctx.moveTo(gA.prism.x, gA.prism.y);
+        ctx.lineTo(spanEnd.x, spanEnd.y);
+        ctx.strokeStyle = net.blockedBy
+          ? "#9a6bff"
+          : net.triggeredSentries.length > 0
+            ? "#ff4d6d"
+            : net.pitchMatch
+              ? pitchColor
+              : "#ffb84d";
+        ctx.lineWidth = net.fullyLocked && net.triggeredSentries.length === 0 ? 5 : 3;
+        ctx.setLineDash(net.fullyLocked ? [] : [10, 6]);
+        ctx.globalAlpha = 0.85;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    drawTheodolite(ctx, node, g, isAligned) {
+      const isSelected = node.id === this.activeNode && this.state === "PLAYING";
+      const note = PITCH_SCALE[node.pitch];
+
+      ctx.save();
+      // Selection aura
+      if (isSelected) {
+        ctx.beginPath();
+        ctx.arc(g.prism.x, g.prism.y, 34 + Math.sin(this.time * 4) * 2, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255, 217, 131, 0.55)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      // Brass tripod/carriage base on terrace
+      ctx.fillStyle = "#5c3422";
+      ctx.strokeStyle = "#d4a84f";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(g.base.x - 16, g.base.y - 8, 32, 12, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Rosewood Marimba Bar + Mallet strike animation
+      const barW = 24;
+      ctx.fillStyle = note.color;
+      ctx.fillRect(g.base.x - barW / 2, g.base.y - 13, barW, 4);
+
+      if (node.malletAnim > 0) {
+        const lift = (1 - node.malletAnim) * 14;
+        ctx.strokeStyle = "#f2ede2";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(g.base.x - 16, g.base.y - 26 - lift);
+        ctx.lineTo(g.base.x, g.base.y - 13 - lift * 0.4);
+        ctx.stroke();
+      }
+
+      // Vernier protractor ring around prism
+      ctx.beginPath();
+      ctx.arc(g.prism.x, g.prism.y, 17, 0, Math.PI * 2);
+      ctx.strokeStyle = isAligned ? "#4bf2d4" : "rgba(212, 168, 79, 0.65)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Rotating brass telescope barrel
+      ctx.save();
+      ctx.translate(g.prism.x, g.prism.y);
+      ctx.rotate(Math.atan2(g.dir.y, g.dir.x));
+      ctx.fillStyle = "#d4a84f";
+      ctx.strokeStyle = "#2b1d0e";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(-10, -5, 28, 10, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing prism lens tip
+      ctx.fillStyle = isAligned ? "#4bf2d4" : note.color;
+      ctx.beginPath();
+      ctx.arc(17, 0, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Node label & pitch badge
+      ctx.fillStyle = "#f2ede2";
+      ctx.font = "bold 11px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(`${node.label} · ${note.name}`, g.prism.x, g.prism.y - 24);
+      ctx.restore();
+    }
+
+    drawAutomaton(ctx) {
+      const a = this.automaton;
+      if (!a) return;
+      ctx.save();
+      ctx.translate(a.x, a.y);
+      ctx.rotate(a.rot);
+
+      // Brass clockwork resonance sphere
+      const g = ctx.createRadialGradient(-4, -4, 2, 0, 0, AUTOMATON_RADIUS);
+      g.addColorStop(0, "#fff2c2");
+      g.addColorStop(0.55, "#d4a84f");
+      g.addColorStop(1, "#6b4714");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, AUTOMATON_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "#4bf2d4";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-AUTOMATON_RADIUS + 3, 0);
+      ctx.lineTo(AUTOMATON_RADIUS - 3, 0);
+      ctx.moveTo(0, -AUTOMATON_RADIUS + 3);
+      ctx.lineTo(0, AUTOMATON_RADIUS - 3);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    drawEffects(ctx) {
+      for (const r of this.ripples) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+        ctx.strokeStyle = r.color;
+        ctx.globalAlpha = Math.max(0, r.alpha);
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.restore();
+      }
+      for (const p of this.particles) {
+        ctx.save();
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  // Bootstrap once DOM is ready
+  window.addEventListener("DOMContentLoaded", () => {
+    window.marimbaGame = new MarimbaTheodoliteGame();
+  });
+})();

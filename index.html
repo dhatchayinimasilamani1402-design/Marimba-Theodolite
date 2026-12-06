@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Marimba Theodolite — Acoustic Viaduct Puzzle</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="gameCanvas" aria-label="Marimba Theodolite Game Canvas"></canvas>
+
+    <!-- Top HUD Bar -->
+    <header id="hudTop" class="hud-panel hidden">
+      <div class="hud-left">
+        <button id="btnLevels" class="btn-icon" title="Select Amphitheater (Esc)" aria-label="Level Select">
+          <span class="icon">☰</span>
+          <span class="label">Stages</span>
+        </button>
+        <div class="level-badge">
+          <span id="levelNumber" class="level-num">STAGE 1 / 6</span>
+          <span id="levelTitle" class="level-name">The First Collimation</span>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="status-pill" id="pillSightA" title="Node A aimed at Node B">
+          <span class="dot"></span> A → B
+        </div>
+        <div class="status-pill" id="pillSightB" title="Node B aimed at Node A">
+          <span class="dot"></span> B → A
+        </div>
+        <div class="status-pill" id="pillPitch" title="Both nodes tuned to matching harmonic pitch">
+          <span class="dot"></span> Pitch Sync
+        </div>
+        <div class="status-pill" id="pillPath" title="Clear line of sight across chasm">
+          <span class="dot"></span> Clear Span
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <span id="hintChip" class="hint-chip" title="Stage Guidance"></span>
+        <button id="btnHelp" class="btn-icon" title="Controls & Rules (?)">?</button>
+        <button id="btnMute" class="btn-icon" title="Toggle Marimba Audio (M)">🔊</button>
+        <button id="btnReset" class="btn-icon" title="Reset Stage (R)">↺</button>
+      </div>
+    </header>
+
+    <!-- Bottom Instrument Console -->
+    <footer id="hudBottom" class="hud-panel hidden">
+      <div class="control-group node-switcher">
+        <span class="group-label">Active Instrument <kbd>Tab</kbd></span>
+        <div class="segmented">
+          <button id="btnNodeA" class="seg-btn active" data-node="0">
+            <span class="node-tag a">A</span> West Node <kbd>1</kbd>
+          </button>
+          <button id="btnNodeB" class="seg-btn" data-node="1">
+            <span class="node-tag b">B</span> East Node <kbd>2</kbd>
+          </button>
+        </div>
+      </div>
+
+      <div class="control-group rail-readout">
+        <span class="group-label">Terrace Pos <kbd>A</kbd><kbd>D</kbd></span>
+        <div class="nudge-row">
+          <button id="btnRailDown" class="btn-nudge" title="Move Left / Lower">◀</button>
+          <span id="readoutRail" class="mono-val">50%</span>
+          <button id="btnRailUp" class="btn-nudge" title="Move Right / Higher">▶</button>
+        </div>
+      </div>
+
+      <div class="control-group angle-readout">
+        <span class="group-label">Sight Angle <kbd>←</kbd><kbd>→</kbd></span>
+        <div class="nudge-row">
+          <button id="btnAngleCCW" class="btn-nudge" title="Rotate Counter-Clockwise">⟲</button>
+          <span id="readoutAngle" class="mono-val">0.0°</span>
+          <button id="btnAngleCW" class="btn-nudge" title="Rotate Clockwise">⟳</button>
+        </div>
+      </div>
+
+      <div class="control-group marimba-rack">
+        <span class="group-label">Mallet Pitch <kbd>W</kbd><kbd>S</kbd> / Scroll</span>
+        <div id="marimbaKeys" class="marimba-keys" role="group" aria-label="Marimba Pitch Keys">
+          <!-- Populated dynamically by game.js -->
+        </div>
+      </div>
+
+      <div class="control-group strike-group">
+        <button id="btnStrike" class="btn-strike" title="Strike Mallets & Cross Laser Viaduct (Space)">
+          <span class="strike-main">STRIKE &amp; CROSS</span>
+          <span class="strike-sub"><kbd>Space</kbd> Construct Viaduct</span>
+        </button>
+      </div>
+    </footer>
+
+    <!-- Live Warning / Feedback Toast -->
+    <div id="toastBanner" class="toast hidden"></div>
+
+    <!-- Title Screen Overlay -->
+    <div id="overlayTitle" class="overlay">
+      <div class="modal card-hero">
+        <div class="emblem">◈</div>
+        <h1>MARIMBA THEODOLITE</h1>
+        <p class="subtitle">Acoustic Surveying &amp; Laser Viaduct Puzzle</p>
+        <p class="lore">
+          Deep within sunken percussion amphitheaters, tune twin mallet-pitch theodolites,
+          collimating optical sightlines across perilous chasms. Crystallize straight laser viaducts,
+          evade obsidian acoustic dampeners, and keep sound-sensitive sentries fast asleep.
+        </p>
+        <div class="hero-actions">
+          <button id="btnPlay" class="btn-primary">Enter Amphitheater</button>
+          <button id="btnTitleLevels" class="btn-secondary">Select Stage</button>
+        </div>
+        <div class="controls-strip">
+          <span><kbd>Click / Drag</kbd> Move &amp; Aim</span>
+          <span><kbd>Tab</kbd> Switch Node</span>
+          <span><kbd>A</kbd><kbd>D</kbd> Slide Terrace</span>
+          <span><kbd>←</kbd><kbd>→</kbd> Sight Angle</span>
+          <span><kbd>W</kbd><kbd>S</kbd> Mallet Pitch</span>
+          <span><kbd>Space</kbd> Strike &amp; Cross</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Level Select Overlay -->
+    <div id="overlayLevels" class="overlay hidden">
+      <div class="modal card-levels">
+        <div class="modal-header">
+          <h2>Amphitheater Chambers</h2>
+          <button id="btnCloseLevels" class="btn-icon">✕</button>
+        </div>
+        <div id="levelGrid" class="level-grid"></div>
+      </div>
+    </div>
+
+    <!-- Help Overlay -->
+    <div id="overlayHelp" class="overlay hidden">
+      <div class="modal card-help">
+        <div class="modal-header">
+          <h2>Surveyor's Field Manual</h2>
+          <button id="btnCloseHelp" class="btn-icon">✕</button>
+        </div>
+        <div class="help-body">
+          <div class="help-item">
+            <h3>1. Align the Two-Node Network</h3>
+            <p>Select <strong>Node A</strong> or <strong>Node B</strong> (<kbd>Tab</kbd> or click). Aim each telescope directly at the opposite prism using the mouse or <kbd>←</kbd>/<kbd>→</kbd> until both sight indicators lock green.</p>
+          </div>
+          <div class="help-item">
+            <h3>2. Match Mallet Pitch</h3>
+            <p>Tune both marimba bars to the <strong>same note</strong> (<kbd>W</kbd>/<kbd>S</kbd>, mouse wheel, or click keys). Mismatched pitches cannot sustain a solid laser bridge.</p>
+          </div>
+          <div class="help-item">
+            <h3>3. Avoid Dampeners &amp; Sentries</h3>
+            <p>Slide nodes along stone terraces (<kbd>A</kbd>/<kbd>D</kbd> or drag base) to route clear of <strong>Acoustic Dampeners</strong>. Keep beams outside <strong>All-Band Sentries</strong>, or choose a non-triggering pitch for <strong>Bass</strong> (C4–E4) and <strong>Treble</strong> (G4–C5) sentries!</p>
+          </div>
+          <div class="help-item">
+            <h3>4. Strike &amp; Traverse</h3>
+            <p>Press <kbd>Space</kbd> to strike the mallets, lock the straight laser viaduct, and send the brass automaton rolling across to the resonance arch.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stage Clear Overlay -->
+    <div id="overlayClear" class="overlay hidden">
+      <div class="modal card-result">
+        <div id="clearStars" class="stars-row">★★★</div>
+        <h2 id="clearTitle">Viaduct Harmonized</h2>
+        <p id="clearStats" class="result-stats"></p>
+        <div class="hero-actions">
+          <button id="btnNextLevel" class="btn-primary">Next Amphitheater →</button>
+          <button id="btnReplayLevel" class="btn-secondary">Replay Stage</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Grand Victory Overlay -->
+    <div id="overlayVictory" class="overlay hidden">
+      <div class="modal card-hero">
+        <div class="emblem">✦</div>
+        <h1>AMPHITHEATERS MASTERED</h1>
+        <p class="subtitle">All Six Resonance Viaducts Complete</p>
+        <p id="victoryStats" class="lore"></p>
+        <div class="hero-actions">
+          <button id="btnVictoryReplay" class="btn-primary">Select Any Stage</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
