@@ -40,10 +40,11 @@
     constructor() {
       this.ctx = null;
       this.muted = false;
+      this.volume = 0.8;
     }
 
     ensureContext() {
-      if (this.muted) return null;
+      if (this.muted || this.volume <= 0.001) return null;
       if (!this.ctx) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return null;
@@ -59,10 +60,11 @@
       const ctx = this.ensureContext();
       if (!ctx) return;
 
+      const scaledGain = Math.max(0.0015, gainLevel * this.volume);
       const now = ctx.currentTime;
       const master = ctx.createGain();
       master.gain.setValueAtTime(0.001, now);
-      master.gain.exponentialRampToValueAtTime(gainLevel, now + 0.008);
+      master.gain.exponentialRampToValueAtTime(scaledGain, now + 0.008);
       master.gain.exponentialRampToValueAtTime(0.0008, now + duration);
       master.connect(ctx.destination);
 
@@ -106,7 +108,7 @@
       osc.type = "sine";
       osc.frequency.setValueAtTime(115, now);
       osc.frequency.exponentialRampToValueAtTime(48, now + 0.18);
-      g.gain.setValueAtTime(0.24, now);
+      g.gain.setValueAtTime(Math.max(0.002, 0.24 * this.volume), now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
       osc.connect(g);
       g.connect(ctx.destination);
@@ -124,7 +126,7 @@
         osc.type = "sawtooth";
         osc.frequency.setValueAtTime(f, now + idx * 0.08);
         osc.frequency.exponentialRampToValueAtTime(f * 0.72, now + idx * 0.08 + 0.28);
-        g.gain.setValueAtTime(0.14, now + idx * 0.08);
+        g.gain.setValueAtTime(Math.max(0.002, 0.14 * this.volume), now + idx * 0.08);
         g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.3);
         osc.connect(g);
         g.connect(ctx.destination);
@@ -137,6 +139,12 @@
       const notes = [349.23, 440.0, 523.25, 698.46];
       notes.forEach((f, i) => {
         setTimeout(() => this.playMarimbaNote(f, 0.2, 0.85), i * 95);
+      });
+    }
+
+    playTestChord() {
+      [261.63, 329.63, 392.0, 523.25].forEach((f, i) => {
+        setTimeout(() => this.playMarimbaNote(f, 0.16, 0.65), i * 65);
       });
     }
   }
@@ -329,6 +337,7 @@
   // 4. STORAGE & PROGRESSION
   // ========================================================================
   const STORAGE_KEY = "marimba_theodolite_progress_v1";
+  const SETTINGS_KEY = "marimba_theodolite_settings_v1";
 
   function loadProgress() {
     try {
@@ -350,6 +359,28 @@
     } catch (_) {}
   }
 
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          volume: clamp(typeof parsed.volume === "number" ? parsed.volume : 0.8, 0, 1),
+          muted: !!parsed.muted,
+          prismSnap: parsed.prismSnap !== false,
+          showHints: parsed.showHints !== false
+        };
+      }
+    } catch (_) {}
+    return { volume: 0.8, muted: false, prismSnap: true, showHints: true };
+  }
+
+  function saveSettings(settings) {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch (_) {}
+  }
+
   // ========================================================================
   // 5. MAIN GAME ENGINE
   // ========================================================================
@@ -360,6 +391,10 @@
 
       this.audio = new MarimbaAudio();
       this.progress = loadProgress();
+      this.settings = loadSettings();
+      this.audio.volume = this.settings.volume;
+      this.audio.muted = this.settings.muted;
+      this.confirmResetArmed = false;
 
       // Viewport transform (world 1280x720 -> canvas pixels)
       this.view = { scale: 1, offsetX: 0, offsetY: 0, dpr: 1, cssW: 1280, cssH: 720 };
@@ -393,8 +428,10 @@
       this.initMotes();
       this.bindDOM();
       this.buildMarimbaUI();
+      this.applySettingsUI();
       this.resizeCanvas();
       this.loadLevel(0, false);
+      this.updatePlayButtonLabel();
 
       window.addEventListener("resize", () => this.resizeCanvas());
       requestAnimationFrame((ts) => this.loop(ts));
@@ -436,6 +473,8 @@
         overlayTitle: $("overlayTitle"),
         overlayLevels: $("overlayLevels"),
         overlayHelp: $("overlayHelp"),
+        overlaySettings: $("overlaySettings"),
+        overlayExit: $("overlayExit"),
         overlayClear: $("overlayClear"),
         overlayVictory: $("overlayVictory"),
         levelGrid: $("levelGrid"),
@@ -443,7 +482,17 @@
         clearTitle: $("clearTitle"),
         clearStats: $("clearStats"),
         victoryStats: $("victoryStats"),
-        btnMute: $("btnMute")
+        btnPlay: $("btnPlay"),
+        btnMute: $("btnMute"),
+        btnMenuMute: $("btnMenuMute"),
+        menuVolumeSlider: $("menuVolumeSlider"),
+        menuVolumeVal: $("menuVolumeVal"),
+        btnSettingMute: $("btnSettingMute"),
+        settingVolumeSlider: $("settingVolumeSlider"),
+        settingVolumeVal: $("settingVolumeVal"),
+        btnSettingSnap: $("btnSettingSnap"),
+        btnSettingHints: $("btnSettingHints"),
+        btnResetProgress: $("btnResetProgress")
       };
 
       $("btnPlay").addEventListener("click", () => {
@@ -452,13 +501,65 @@
         this.loadLevel(startIdx, true);
       });
       $("btnTitleLevels").addEventListener("click", () => this.openLevelSelect());
+      $("btnTitleHelp").addEventListener("click", () => this.ui.overlayHelp.classList.remove("hidden"));
+      $("btnTitleSettings").addEventListener("click", () => this.openSettings());
+      $("btnExit").addEventListener("click", () => this.exitGame());
+      $("btnReturnFromExit").addEventListener("click", () => {
+        this.ui.overlayExit.classList.add("hidden");
+        this.returnToMainMenu();
+      });
+
       $("btnLevels").addEventListener("click", () => this.openLevelSelect());
       $("btnCloseLevels").addEventListener("click", () => this.ui.overlayLevels.classList.add("hidden"));
       $("btnHelp").addEventListener("click", () => this.ui.overlayHelp.classList.remove("hidden"));
       $("btnCloseHelp").addEventListener("click", () => this.ui.overlayHelp.classList.add("hidden"));
+      $("btnSettings").addEventListener("click", () => this.openSettings());
+      $("btnCloseSettings").addEventListener("click", () => {
+        this.confirmResetArmed = false;
+        this.ui.btnResetProgress.textContent = "Reset Data";
+        this.ui.overlaySettings.classList.add("hidden");
+      });
+      $("btnMainMenu").addEventListener("click", () => this.returnToMainMenu());
 
       $("btnReset").addEventListener("click", () => this.loadLevel(this.levelIndex, true));
       $("btnMute").addEventListener("click", () => this.toggleMute());
+      $("btnMenuMute").addEventListener("click", () => this.toggleMute());
+      $("btnSettingMute").addEventListener("click", () => this.toggleMute());
+      $("btnTestSound").addEventListener("click", () => {
+        if (this.audio.muted) this.toggleMute();
+        this.audio.ensureContext();
+        this.audio.playTestChord();
+      });
+
+      const handleVolumeInput = (e) => {
+        const pct = clamp(Number(e.target.value), 0, 100);
+        this.setVolume(pct / 100);
+      };
+      this.ui.menuVolumeSlider.addEventListener("input", handleVolumeInput);
+      this.ui.settingVolumeSlider.addEventListener("input", handleVolumeInput);
+
+      this.ui.btnSettingSnap.addEventListener("click", () => {
+        this.settings.prismSnap = !this.settings.prismSnap;
+        saveSettings(this.settings);
+        this.applySettingsUI();
+      });
+      this.ui.btnSettingHints.addEventListener("click", () => {
+        this.settings.showHints = !this.settings.showHints;
+        saveSettings(this.settings);
+        this.applySettingsUI();
+      });
+      this.ui.btnResetProgress.addEventListener("click", () => {
+        if (!this.confirmResetArmed) {
+          this.confirmResetArmed = true;
+          this.ui.btnResetProgress.textContent = "Confirm Reset?";
+          return;
+        }
+        this.confirmResetArmed = false;
+        this.progress = { unlocked: 1, stars: {} };
+        saveProgress(this.progress);
+        this.ui.btnResetProgress.textContent = "Progress Cleared";
+        this.updatePlayButtonLabel();
+      });
 
       $("btnNodeA").addEventListener("click", () => this.selectNode(0));
       $("btnNodeB").addEventListener("click", () => this.selectNode(1));
@@ -621,7 +722,79 @@
 
     toggleMute() {
       this.audio.muted = !this.audio.muted;
-      this.ui.btnMute.textContent = this.audio.muted ? "🔇" : "🔊";
+      this.settings.muted = this.audio.muted;
+      saveSettings(this.settings);
+      this.applySettingsUI();
+    }
+
+    setVolume(vol) {
+      this.settings.volume = clamp(vol, 0, 1);
+      this.audio.volume = this.settings.volume;
+      if (this.settings.volume > 0 && this.settings.muted) {
+        this.settings.muted = false;
+        this.audio.muted = false;
+      }
+      saveSettings(this.settings);
+      this.applySettingsUI();
+    }
+
+    applySettingsUI() {
+      const pct = Math.round(this.settings.volume * 100);
+      const muted = this.settings.muted || pct === 0;
+      this.ui.btnMute.textContent = muted ? "🔇" : "🔊";
+      this.ui.btnMenuMute.textContent = muted ? "🔇 Muted" : "🔊 Sound On";
+      this.ui.btnSettingMute.textContent = muted ? "🔇 Muted" : "🔊 Enabled";
+      this.ui.btnSettingMute.classList.toggle("active", !muted);
+
+      this.ui.menuVolumeSlider.value = pct;
+      this.ui.menuVolumeVal.textContent = `${pct}%`;
+      this.ui.settingVolumeSlider.value = pct;
+      this.ui.settingVolumeVal.textContent = `${pct}%`;
+
+      this.ui.btnSettingSnap.textContent = this.settings.prismSnap ? "On" : "Off";
+      this.ui.btnSettingSnap.classList.toggle("active", this.settings.prismSnap);
+
+      this.ui.btnSettingHints.textContent = this.settings.showHints ? "Shown" : "Hidden";
+      this.ui.btnSettingHints.classList.toggle("active", this.settings.showHints);
+      this.ui.hintChip.classList.toggle("hidden", !this.settings.showHints);
+    }
+
+    updatePlayButtonLabel() {
+      const hasProgress = this.progress.unlocked > 1 || Object.keys(this.progress.stars).length > 0;
+      const targetStage = clamp(this.progress.unlocked, 1, LEVELS.length);
+      this.ui.btnPlay.textContent = hasProgress ? `Play · Stage ${targetStage}` : "Play";
+    }
+
+    openSettings() {
+      this.confirmResetArmed = false;
+      this.ui.btnResetProgress.textContent = "Reset Data";
+      this.applySettingsUI();
+      this.ui.overlaySettings.classList.remove("hidden");
+    }
+
+    returnToMainMenu() {
+      this.state = "TITLE";
+      this.bridgePath = [];
+      this.keys.clear();
+      this.ui.hudTop.classList.add("hidden");
+      this.ui.hudBottom.classList.add("hidden");
+      this.ui.overlayLevels.classList.add("hidden");
+      this.ui.overlayHelp.classList.add("hidden");
+      this.ui.overlaySettings.classList.add("hidden");
+      this.ui.overlayClear.classList.add("hidden");
+      this.ui.overlayVictory.classList.add("hidden");
+      this.ui.overlayExit.classList.add("hidden");
+      this.updatePlayButtonLabel();
+      this.ui.overlayTitle.classList.remove("hidden");
+    }
+
+    exitGame() {
+      this.ui.overlayTitle.classList.add("hidden");
+      try {
+        window.close();
+      } catch (_) {}
+      // Browser tabs often block window.close() unless script-opened; show graceful exit curtain
+      this.ui.overlayExit.classList.remove("hidden");
     }
 
     openLevelSelect() {
@@ -787,10 +960,15 @@
         return;
       }
       if (e.code === "Escape") {
-        if (!this.ui.overlayHelp.classList.contains("hidden")) {
+        if (!this.ui.overlaySettings.classList.contains("hidden")) {
+          this.ui.overlaySettings.classList.add("hidden");
+        } else if (!this.ui.overlayHelp.classList.contains("hidden")) {
           this.ui.overlayHelp.classList.add("hidden");
         } else if (!this.ui.overlayLevels.classList.contains("hidden")) {
           this.ui.overlayLevels.classList.add("hidden");
+        } else if (!this.ui.overlayExit.classList.contains("hidden")) {
+          this.ui.overlayExit.classList.add("hidden");
+          this.returnToMainMenu();
         } else if (this.state === "PLAYING" || this.state === "CROSSING") {
           this.openLevelSelect();
         }
@@ -925,13 +1103,15 @@
       const dy = worldPt.y - g.prism.y;
       if (dx > 8) {
         let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
-        // Subtle magnetic snap when within 1.1 deg of partner prism
-        const partner = this.getNodeGeometry(this.nodes[1 - nodeIdx]);
-        const pdx = (partner.prism.x - g.prism.x) * node.facing;
-        const pdy = partner.prism.y - g.prism.y;
-        const targetDeg = (Math.atan2(pdy, pdx) * 180) / Math.PI;
-        if (Math.abs(deg - targetDeg) < 1.1) {
-          deg = targetDeg;
+        // Subtle magnetic snap when enabled and within 1.1 deg of partner prism
+        if (this.settings.prismSnap) {
+          const partner = this.getNodeGeometry(this.nodes[1 - nodeIdx]);
+          const pdx = (partner.prism.x - g.prism.x) * node.facing;
+          const pdy = partner.prism.y - g.prism.y;
+          const targetDeg = (Math.atan2(pdy, pdx) * 180) / Math.PI;
+          if (Math.abs(deg - targetDeg) < 1.1) {
+            deg = targetDeg;
+          }
         }
         node.angleDeg = clamp(deg, ANGLE_MIN, ANGLE_MAX);
         this.syncHUD();

@@ -40,9 +40,11 @@
 
       <div class="hud-right">
         <span id="hintChip" class="hint-chip" title="Stage Guidance"></span>
-        <button id="btnHelp" class="btn-icon" title="Controls & Rules (?)">?</button>
+        <button id="btnSettings" class="btn-icon" title="Settings">⚙</button>
+        <button id="btnHelp" class="btn-icon" title="How to Play (?)">?</button>
         <button id="btnMute" class="btn-icon" title="Toggle Marimba Audio (M)">🔊</button>
         <button id="btnReset" class="btn-icon" title="Reset Stage (R)">↺</button>
+        <button id="btnMainMenu" class="btn-icon" title="Return to Main Menu">⌂ Menu</button>
       </div>
     </header>
 
@@ -96,10 +98,37 @@
     <!-- Live Warning / Feedback Toast -->
     <div id="toastBanner" class="toast hidden"></div>
 
-    <!-- Title Screen Overlay -->
+    <!-- Main Menu Overlay -->
     <div id="overlayTitle" class="overlay">
-      <div class="modal card-hero">
-        <div class="emblem">◈</div>
+      <div class="modal card-hero card-menu">
+        <div class="menu-logo-wrap" aria-hidden="true">
+          <svg class="menu-logo" viewBox="0 0 120 96" width="120" height="96">
+            <defs>
+              <linearGradient id="brassGrad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#ffd983" />
+                <stop offset="100%" stop-color="#b8832c" />
+              </linearGradient>
+              <linearGradient id="laserGrad" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stop-color="#4bf2d4" />
+                <stop offset="50%" stop-color="#ffffff" />
+                <stop offset="100%" stop-color="#4bf2d4" />
+              </linearGradient>
+            </defs>
+            <!-- Vernier Theodolite Ring -->
+            <circle cx="60" cy="40" r="28" fill="none" stroke="url(#brassGrad)" stroke-width="3" />
+            <circle cx="60" cy="40" r="21" fill="none" stroke="rgba(75,242,212,0.4)" stroke-width="1.2" stroke-dasharray="3 3" />
+            <!-- Crossed Optical Sightlines & Laser Viaduct -->
+            <line x1="12" y1="40" x2="108" y2="40" stroke="url(#laserGrad)" stroke-width="3.5" stroke-linecap="round" />
+            <line x1="60" y1="8" x2="60" y2="66" stroke="url(#brassGrad)" stroke-width="1.5" opacity="0.7" />
+            <circle cx="60" cy="40" r="7" fill="#4bf2d4" />
+            <circle cx="60" cy="40" r="3" fill="#ffffff" />
+            <!-- Marimba Resonator Bars -->
+            <rect x="26" y="72" width="12" height="16" rx="2" fill="#8b422b" stroke="#e0b354" stroke-width="1" />
+            <rect x="42" y="74" width="12" height="14" rx="2" fill="#a65236" stroke="#e0b354" stroke-width="1" />
+            <rect x="58" y="76" width="12" height="12" rx="2" fill="#ffd983" stroke="#fff2cc" stroke-width="1" />
+            <rect x="74" y="78" width="12" height="10" rx="2" fill="#8b422b" stroke="#e0b354" stroke-width="1" />
+          </svg>
+        </div>
         <h1>MARIMBA THEODOLITE</h1>
         <p class="subtitle">Acoustic Surveying &amp; Laser Viaduct Puzzle</p>
         <p class="lore">
@@ -107,10 +136,28 @@
           collimating optical sightlines across perilous chasms. Crystallize straight laser viaducts,
           evade obsidian acoustic dampeners, and keep sound-sensitive sentries fast asleep.
         </p>
-        <div class="hero-actions">
-          <button id="btnPlay" class="btn-primary">Enter Amphitheater</button>
-          <button id="btnTitleLevels" class="btn-secondary">Select Stage</button>
+
+        <nav class="menu-nav" aria-label="Main Menu">
+          <button id="btnPlay" class="btn-primary btn-menu-main">Play</button>
+          <div class="menu-subgrid">
+            <button id="btnTitleLevels" class="btn-secondary">Level Select</button>
+            <button id="btnTitleHelp" class="btn-secondary">How to Play</button>
+            <button id="btnTitleSettings" class="btn-secondary">Settings</button>
+            <button id="btnExit" class="btn-secondary btn-exit">Exit</button>
+          </div>
+        </nav>
+
+        <!-- Sound Controls Bar on Main Menu -->
+        <div id="menuSoundBar" class="sound-bar" aria-label="Sound Controls">
+          <button id="btnMenuMute" class="btn-icon sound-toggle" title="Toggle Sound (M)">🔊 Sound On</button>
+          <label class="volume-wrap" for="menuVolumeSlider">
+            <span>Volume</span>
+            <input id="menuVolumeSlider" type="range" min="0" max="100" value="80" />
+            <span id="menuVolumeVal" class="mono-mini">80%</span>
+          </label>
+          <button id="btnTestSound" class="btn-icon" title="Play Test Marimba Chord">♪ Test</button>
         </div>
+
         <div class="controls-strip">
           <span><kbd>Click / Drag</kbd> Move &amp; Aim</span>
           <span><kbd>Tab</kbd> Switch Node</span>
@@ -127,18 +174,18 @@
       <div class="modal card-levels">
         <div class="modal-header">
           <h2>Amphitheater Chambers</h2>
-          <button id="btnCloseLevels" class="btn-icon">✕</button>
+          <button id="btnCloseLevels" class="btn-secondary btn-back">← Back</button>
         </div>
         <div id="levelGrid" class="level-grid"></div>
       </div>
     </div>
 
-    <!-- Help Overlay -->
+    <!-- How to Play Overlay -->
     <div id="overlayHelp" class="overlay hidden">
       <div class="modal card-help">
         <div class="modal-header">
-          <h2>Surveyor's Field Manual</h2>
-          <button id="btnCloseHelp" class="btn-icon">✕</button>
+          <h2>How to Play — Field Manual</h2>
+          <button id="btnCloseHelp" class="btn-secondary btn-back">← Back</button>
         </div>
         <div class="help-body">
           <div class="help-item">
@@ -157,6 +204,72 @@
             <h3>4. Strike &amp; Traverse</h3>
             <p>Press <kbd>Space</kbd> to strike the mallets, lock the straight laser viaduct, and send the brass automaton rolling across to the resonance arch.</p>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings Overlay -->
+    <div id="overlaySettings" class="overlay hidden">
+      <div class="modal card-settings">
+        <div class="modal-header">
+          <h2>Instrument Settings</h2>
+          <button id="btnCloseSettings" class="btn-secondary btn-back">← Back</button>
+        </div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Marimba Audio</div>
+              <div class="setting-desc">Enable or mute synthesized marimba and acoustic cues.</div>
+            </div>
+            <button id="btnSettingMute" class="seg-btn active">🔊 Enabled</button>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Master Volume</div>
+              <div class="setting-desc">Adjust output level of marimba bars and chimes.</div>
+            </div>
+            <div class="volume-wrap">
+              <input id="settingVolumeSlider" type="range" min="0" max="100" value="80" />
+              <span id="settingVolumeVal" class="mono-mini">80%</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Magnetic Prism Snap</div>
+              <div class="setting-desc">Subtle angle assist when mouse aiming within 1.1° of partner prism.</div>
+            </div>
+            <button id="btnSettingSnap" class="seg-btn active">On</button>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Stage Guidance Hints</div>
+              <div class="setting-desc">Display helpful acoustic surveying hints in the top bar.</div>
+            </div>
+            <button id="btnSettingHints" class="seg-btn active">Shown</button>
+          </div>
+
+          <div class="setting-row danger-row">
+            <div>
+              <div class="setting-title">Reset Amphitheater Progress</div>
+              <div class="setting-desc">Clear unlocked stages and earned resonance stars.</div>
+            </div>
+            <button id="btnResetProgress" class="btn-secondary btn-danger">Reset Data</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Exit Curtain Overlay -->
+    <div id="overlayExit" class="overlay hidden">
+      <div class="modal card-result">
+        <div class="emblem">◈</div>
+        <h2>Amphitheater Closed</h2>
+        <p class="result-stats">Thank you for surveying in Marimba Theodolite. Your progress and settings are saved.</p>
+        <div class="hero-actions">
+          <button id="btnReturnFromExit" class="btn-primary">Return to Main Menu</button>
         </div>
       </div>
     </div>
