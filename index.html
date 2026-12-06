@@ -64,6 +64,11 @@
         <li id="chkPitch"><span class="chk-box">•</span> Synchronized mallet pitch</li>
         <li id="chkClear"><span class="chk-box">•</span> Clear dampeners &amp; sentries</li>
       </ul>
+      <div class="telemetry-box">
+        <div id="telemSpan" class="telem-line">Span: — · Slope: —</div>
+        <div id="telemBearing" class="telem-line">Bearing Δ: A — | B —</div>
+        <div id="telemPitch" class="telem-line">Calibration: —</div>
+      </div>
     </aside>
 
     <!-- Bottom Instrument Console -->
@@ -95,6 +100,10 @@
           <button id="btnAngleCCW" class="btn-nudge" title="Rotate Counter-Clockwise">⟲</button>
           <span id="readoutAngle" class="mono-val">0.0°</span>
           <button id="btnAngleCW" class="btn-nudge" title="Rotate Clockwise">⟳</button>
+        </div>
+        <div class="vernier-track" title="Alignment Deviation Gauge">
+          <div class="vernier-center"></div>
+          <div id="vernierNeedle" class="vernier-needle"></div>
         </div>
       </div>
 

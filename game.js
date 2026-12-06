@@ -327,6 +327,36 @@
     return t0 <= t1 ? t0 : null;
   }
 
+  function segmentIntersectsSegment(a, b, c, d) {
+    const r = { x: b.x - a.x, y: b.y - a.y };
+    const s = { x: d.x - c.x, y: d.y - c.y };
+    const denom = r.x * s.y - r.y * s.x;
+    if (Math.abs(denom) < 1e-8) return null;
+    const qp = { x: c.x - a.x, y: c.y - a.y };
+    const t = (qp.x * s.y - qp.y * s.x) / denom;
+    const u = (qp.x * r.y - qp.y * r.x) / denom;
+    if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return t;
+    return null;
+  }
+
+  function rayIntersectsCircle(origin, end, center, radius) {
+    const dx = end.x - origin.x;
+    const dy = end.y - origin.y;
+    const fx = origin.x - center.x;
+    const fy = origin.y - center.y;
+    const a = dx * dx + dy * dy;
+    const b = 2 * (fx * dx + fy * dy);
+    const c = fx * fx + fy * fy - radius * radius;
+    const disc = b * b - 4 * a * c;
+    if (disc < 0 || a < 1e-8) return null;
+    const sqrtD = Math.sqrt(disc);
+    const t1 = (-b - sqrtD) / (2 * a);
+    const t2 = (-b + sqrtD) / (2 * a);
+    if (t1 >= 0 && t1 <= 1) return t1;
+    if (t2 >= 0 && t2 <= 1) return t2;
+    return null;
+  }
+
   function doesPitchTriggerSentry(pitchIndex, band) {
     const noteBand = PITCH_SCALE[pitchIndex].band;
     if (band === "all") return true;
@@ -466,6 +496,10 @@
         chkAlign: $("chkAlign"),
         chkPitch: $("chkPitch"),
         chkClear: $("chkClear"),
+        telemSpan: $("telemSpan"),
+        telemBearing: $("telemBearing"),
+        telemPitch: $("telemPitch"),
+        vernierNeedle: $("vernierNeedle"),
         levelNumber: $("levelNumber"),
         levelTitle: $("levelTitle"),
         hintChip: $("hintChip"),
@@ -897,12 +931,20 @@
       const targetAngleA = (Math.atan2(gB.prism.y - gA.prism.y, gB.prism.x - gA.prism.x) * 180) / Math.PI;
       const targetAngleB = (Math.atan2(gA.prism.y - gB.prism.y, gB.prism.x - gA.prism.x) * 180) / Math.PI;
 
-      const errA = Math.abs(this.nodes[0].angleDeg - targetAngleA);
-      const errB = Math.abs(this.nodes[1].angleDeg - targetAngleB);
+      const signedErrA = this.nodes[0].angleDeg - targetAngleA;
+      const signedErrB = this.nodes[1].angleDeg - targetAngleB;
+      const errA = Math.abs(signedErrA);
+      const errB = Math.abs(signedErrB);
 
       const sightAOk = errA <= ALIGN_TOLERANCE_DEG;
       const sightBOk = errB <= ALIGN_TOLERANCE_DEG;
       const pitchMatch = this.nodes[0].pitch === this.nodes[1].pitch;
+
+      const spanDist = dist(gA.prism, gB.prism);
+      const slopeDeg = (Math.atan2(gB.prism.y - gA.prism.y, gB.prism.x - gA.prism.x) * 180) / Math.PI;
+      const freqA = PITCH_SCALE[this.nodes[0].pitch].freq;
+      const freqB = PITCH_SCALE[this.nodes[1].pitch].freq;
+      const freqDiffHz = Math.abs(freqA - freqB);
 
       // Check dampener obstruction along straight line A.prism -> B.prism
       let blockedBy = null;
@@ -937,8 +979,13 @@
         gB,
         targetAngleA,
         targetAngleB,
+        signedErrA,
+        signedErrB,
         errA,
         errB,
+        spanDist,
+        slopeDeg,
+        freqDiffHz,
         sightAOk,
         sightBOk,
         pitchMatch,
@@ -1660,6 +1707,27 @@
       this.setChecklistItem(this.ui.chkPitch, net.pitchMatch, false);
       this.setChecklistItem(this.ui.chkClear, clearOk && alignOk, !clearOk);
 
+      // Theodolite Telemetry & Pitch Calibration Readouts
+      const noteA = PITCH_SCALE[this.nodes[0].pitch];
+      this.ui.telemSpan.textContent = `Span: ${Math.round(net.spanDist)} m · Slope: ${net.slopeDeg >= 0 ? "+" : ""}${net.slopeDeg.toFixed(1)}°`;
+      this.ui.telemBearing.textContent = `Bearing Δ: A ${net.errA.toFixed(1)}° | B ${net.errB.toFixed(1)}°`;
+      this.ui.telemBearing.classList.toggle("synced", alignOk);
+
+      if (net.pitchMatch) {
+        this.ui.telemPitch.textContent = `Calibrated: ${noteA.name} (${noteA.freq.toFixed(1)} Hz)`;
+        this.ui.telemPitch.classList.add("synced");
+      } else {
+        this.ui.telemPitch.textContent = `Detuned: Δ ${net.freqDiffHz.toFixed(1)} Hz`;
+        this.ui.telemPitch.classList.remove("synced");
+      }
+
+      // Vernier Alignment Deviation Gauge for Active Node
+      const activeSignedErr = this.activeNode === 0 ? net.signedErrA : net.signedErrB;
+      const needlePct = 50 + clamp(activeSignedErr / 15, -1, 1) * 46;
+      this.ui.vernierNeedle.style.left = `${needlePct.toFixed(1)}%`;
+      const activeAligned = this.activeNode === 0 ? net.sightAOk : net.sightBOk;
+      this.ui.vernierNeedle.classList.toggle("locked", activeAligned);
+
       const ready = net.fullyLocked && net.triggeredSentries.length === 0;
       this.ui.btnStrike.classList.toggle("not-ready", !ready);
     }
@@ -2113,19 +2181,56 @@
         return;
       }
 
-      // Otherwise draw live optical surveying sightlines from Node A and Node B
-      const rayLen = 820;
-      const drawRay = (prism, dir, color, isAligned) => {
+      // Accurate optical laser raycasting against dampeners, partner prism, Central Walkway, terraces, and chasm floor
+      const def = this.level;
+      const solidObstacles = [
+        { x: 640, y: 535, w: 400, h: 22 } // Central Walkway deck
+      ];
+      const solidSegments = [
+        [def.startBay.p0, def.startBay.p1],
+        [def.leftTerrace.p0, def.leftTerrace.p1],
+        [{ x: def.leftTerrace.p1.x, y: def.leftTerrace.p1.y }, { x: def.leftTerrace.p1.x - 16, y: WORLD_H }],
+        [def.rightTerrace.p0, def.rightTerrace.p1],
+        [{ x: def.rightTerrace.p0.x, y: def.rightTerrace.p0.y }, { x: def.rightTerrace.p0.x + 16, y: WORLD_H }],
+        [def.goalBay.p0, def.goalBay.p1],
+        [{ x: 0, y: ABYSS_Y + 25 }, { x: WORLD_W, y: ABYSS_Y + 25 }]
+      ];
+
+      const rayLen = 1100;
+      const drawRay = (prism, dir, partnerPrism, color, isAligned) => {
         const end = { x: prism.x + dir.x * rayLen, y: prism.y + dir.y * rayLen };
-        let clippedEnd = end;
         let minT = 1;
+        let hitKind = "none";
+
         for (const d of this.dampeners) {
           const hitT = segmentIntersectsRect(prism, end, d);
           if (hitT !== null && hitT < minT) {
             minT = hitT;
-            clippedEnd = lerpPt(prism, end, hitT);
+            hitKind = "dampener";
           }
         }
+        for (const box of solidObstacles) {
+          const hitT = segmentIntersectsRect(prism, end, box);
+          if (hitT !== null && hitT < minT) {
+            minT = hitT;
+            hitKind = "stone";
+          }
+        }
+        for (const [s0, s1] of solidSegments) {
+          const hitT = segmentIntersectsSegment(prism, end, s0, s1);
+          if (hitT !== null && hitT > 0.015 && hitT < minT) {
+            minT = hitT;
+            hitKind = "stone";
+          }
+        }
+        const prismHit = rayIntersectsCircle(prism, end, partnerPrism, 14);
+        if (prismHit !== null && prismHit < minT) {
+          minT = prismHit;
+          hitKind = "prism";
+        }
+
+        const clippedEnd = hitKind === "prism" && isAligned ? partnerPrism : lerpPt(prism, end, minT);
+
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(prism.x, prism.y);
@@ -2151,20 +2256,33 @@
           }
         }
 
-        // Dampener impact laser indicator
-        if (minT < 1) {
+        // Surface / Dampener / Prism Lock Indicator
+        if (hitKind === "dampener") {
           ctx.strokeStyle = "#c896ff";
           ctx.globalAlpha = 0.9;
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(clippedEnd.x, clippedEnd.y, 7, 0, Math.PI * 2);
           ctx.stroke();
+        } else if (hitKind === "stone") {
+          ctx.fillStyle = color;
+          ctx.globalAlpha = 0.75;
+          ctx.beginPath();
+          ctx.arc(clippedEnd.x, clippedEnd.y, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (hitKind === "prism" || isAligned) {
+          ctx.strokeStyle = "#4bf2d4";
+          ctx.globalAlpha = 0.9;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(partnerPrism.x, partnerPrism.y, 21, 0, Math.PI * 2);
+          ctx.stroke();
         }
         ctx.restore();
       };
 
-      drawRay(gA.prism, gA.dir, net.sightAOk ? "#4bf2d4" : "#80d8ff", net.sightAOk);
-      drawRay(gB.prism, gB.dir, net.sightBOk ? "#4bf2d4" : "#ffd983", net.sightBOk);
+      drawRay(gA.prism, gA.dir, gB.prism, net.sightAOk ? "#4bf2d4" : "#80d8ff", net.sightAOk);
+      drawRay(gB.prism, gB.dir, gA.prism, net.sightBOk ? "#4bf2d4" : "#ffd983", net.sightBOk);
 
       // Preview locked span when both nodes are aligned & pitch matched
       if (net.sightAOk && net.sightBOk) {
@@ -2229,6 +2347,27 @@
           ctx.moveTo(g.prism.x + dx * inner, g.prism.y + dy * inner);
           ctx.lineTo(g.prism.x + dx * 29, g.prism.y + dy * 29);
           ctx.stroke();
+        }
+
+        // Angle measurement datum line (0°) and live sector arc
+        const beamAngle = Math.atan2(g.dir.y, g.dir.x);
+        const zeroAngle = node.facing === 1 ? 0 : Math.PI;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(g.prism.x, g.prism.y);
+        ctx.lineTo(g.prism.x + node.facing * 42, g.prism.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (Math.abs(node.angleDeg) > 0.5) {
+          const ccw = node.facing === 1 ? node.angleDeg < 0 : node.angleDeg > 0;
+          ctx.fillStyle = "rgba(75, 242, 212, 0.14)";
+          ctx.beginPath();
+          ctx.moveTo(g.prism.x, g.prism.y);
+          ctx.arc(g.prism.x, g.prism.y, 26, zeroAngle, beamAngle, ccw);
+          ctx.closePath();
+          ctx.fill();
         }
       }
 

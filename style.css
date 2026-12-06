@@ -890,6 +890,62 @@ kbd {
   color: #ff8fa3;
 }
 
+.telemetry-box {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.telem-line {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.telem-line.synced {
+  color: var(--cyan-laser);
+}
+
+.vernier-track {
+  position: relative;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  margin-top: 2px;
+  overflow: hidden;
+}
+
+.vernier-center {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  background: rgba(75, 242, 212, 0.6);
+}
+
+.vernier-needle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 8px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: var(--brass-bright);
+  transition: left 0.05s linear, background 0.15s ease;
+}
+
+.vernier-needle.locked {
+  background: var(--cyan-laser);
+  box-shadow: 0 0 8px var(--cyan-laser);
+}
+
 .stars-row {
   font-size: 38px;
   letter-spacing: 8px;
