@@ -456,6 +456,14 @@
       this.ui = {
         hudTop: $("hudTop"),
         hudBottom: $("hudBottom"),
+        hudObjective: $("hudObjective"),
+        stagePips: $("stagePips"),
+        crossingPct: $("crossingPct"),
+        traversalFill: $("traversalFill"),
+        objectiveText: $("objectiveText"),
+        chkAlign: $("chkAlign"),
+        chkPitch: $("chkPitch"),
+        chkClear: $("chkClear"),
         levelNumber: $("levelNumber"),
         levelTitle: $("levelTitle"),
         hintChip: $("hintChip"),
@@ -698,11 +706,15 @@
         this.ui.overlayVictory.classList.add("hidden");
         this.ui.hudTop.classList.remove("hidden");
         this.ui.hudBottom.classList.remove("hidden");
+        this.ui.hudObjective.classList.remove("hidden");
       }
 
       this.ui.levelNumber.textContent = `STAGE ${def.id} / ${LEVELS.length}`;
       this.ui.levelTitle.textContent = def.name;
       this.ui.hintChip.textContent = def.hint;
+      this.ui.objectiveText.textContent = `Objective: Cross ${def.name} to the Resonance Arch`;
+      this.renderStagePips();
+      this.updateTraversalProgress();
       this.syncHUD();
     }
 
@@ -778,6 +790,7 @@
       this.keys.clear();
       this.ui.hudTop.classList.add("hidden");
       this.ui.hudBottom.classList.add("hidden");
+      this.ui.hudObjective.classList.add("hidden");
       this.ui.overlayLevels.classList.add("hidden");
       this.ui.overlayHelp.classList.add("hidden");
       this.ui.overlaySettings.classList.add("hidden");
@@ -1453,7 +1466,10 @@
       }
 
       if (a.x >= this.level.goalX) {
+        this.updateTraversalProgress(100);
         this.completeStage();
+      } else {
+        this.updateTraversalProgress();
       }
     }
 
@@ -1510,14 +1526,54 @@
       this.updateStatusPills(net);
     }
 
+    renderStagePips() {
+      this.ui.stagePips.innerHTML = "";
+      LEVELS.forEach((lvl, idx) => {
+        const pip = document.createElement("span");
+        const cleared = (this.progress.stars[lvl.id] || 0) > 0;
+        pip.className = "stage-pip";
+        if (cleared) pip.classList.add("cleared");
+        if (idx === this.levelIndex) pip.classList.add("current");
+        pip.textContent = String(lvl.id);
+        this.ui.stagePips.appendChild(pip);
+      });
+    }
+
+    updateTraversalProgress(forcedPct = null) {
+      let pct = 0;
+      if (forcedPct !== null) {
+        pct = forcedPct;
+      } else if (this.automaton && this.level) {
+        const startX = this.level.startBay.p0.x + 42;
+        const span = Math.max(1, this.level.goalX - startX);
+        pct = clamp(((this.automaton.x - startX) / span) * 100, 0, 100);
+      }
+      const rounded = Math.round(pct);
+      this.ui.crossingPct.textContent = `${rounded}%`;
+      this.ui.traversalFill.style.width = `${rounded}%`;
+    }
+
     updateStatusPills(net) {
       this.setPill(this.ui.pillSightA, net.sightAOk, false);
       this.setPill(this.ui.pillSightB, net.sightBOk, false);
       this.setPill(this.ui.pillPitch, net.pitchMatch, false);
       this.setPill(this.ui.pillPath, net.pathClear && net.triggeredSentries.length === 0, !net.pathClear || net.triggeredSentries.length > 0);
 
+      const alignOk = net.sightAOk && net.sightBOk;
+      const clearOk = net.pathClear && net.triggeredSentries.length === 0;
+      this.setChecklistItem(this.ui.chkAlign, alignOk, false);
+      this.setChecklistItem(this.ui.chkPitch, net.pitchMatch, false);
+      this.setChecklistItem(this.ui.chkClear, clearOk && alignOk, !clearOk);
+
       const ready = net.fullyLocked && net.triggeredSentries.length === 0;
       this.ui.btnStrike.classList.toggle("not-ready", !ready);
+    }
+
+    setChecklistItem(el, done, warn) {
+      el.classList.toggle("done", !!done && !warn);
+      el.classList.toggle("warn", !!warn);
+      const box = el.querySelector(".chk-box");
+      if (box) box.textContent = warn ? "!" : done ? "✓" : "•";
     }
 
     setPill(el, ok, warn) {
@@ -1571,26 +1627,52 @@
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, WORLD_W, WORLD_H);
 
-      // Distant concentric amphitheater stone tiers
+      // Distant concentric amphitheater stone tiers & acoustic vault ribs
       ctx.save();
-      for (let ring = 0; ring < 6; ring++) {
-        const ry = 220 + ring * 44;
+      for (let ring = 0; ring < 7; ring++) {
+        const ry = 200 + ring * 42;
         ctx.beginPath();
-        ctx.ellipse(WORLD_W / 2, 540, 560 - ring * 55, ry, 0, Math.PI, Math.PI * 2);
+        ctx.ellipse(WORLD_W / 2, 540, 580 - ring * 54, ry, 0, Math.PI, Math.PI * 2);
         ctx.strokeStyle = `rgba(212, 168, 79, ${0.045 + ring * 0.012})`;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = ring % 2 === 0 ? 2 : 1;
         ctx.stroke();
       }
 
-      // Fluted amphitheater columns
+      // Radial acoustic dome ribs
+      ctx.strokeStyle = "rgba(212, 168, 79, 0.045)";
+      ctx.lineWidth = 1.5;
+      for (let a = -150; a <= -30; a += 20) {
+        const rad = (a * Math.PI) / 180;
+        ctx.beginPath();
+        ctx.moveTo(WORLD_W / 2 + Math.cos(rad) * 180, 540 + Math.sin(rad) * 140);
+        ctx.lineTo(WORLD_W / 2 + Math.cos(rad) * 620, 540 + Math.sin(rad) * 460);
+        ctx.stroke();
+      }
+
+      // Fluted amphitheater columns & warm sconce lanterns
       const colXs = [115, 240, 1040, 1165];
       for (const cx of colXs) {
         const cGrad = ctx.createLinearGradient(cx - 18, 0, cx + 18, 0);
         cGrad.addColorStop(0, "rgba(255,255,255,0.02)");
-        cGrad.addColorStop(0.5, "rgba(212,168,79,0.06)");
-        cGrad.addColorStop(1, "rgba(0,0,0,0.18)");
+        cGrad.addColorStop(0.5, "rgba(212,168,79,0.065)");
+        cGrad.addColorStop(1, "rgba(0,0,0,0.22)");
         ctx.fillStyle = cGrad;
         ctx.fillRect(cx - 16, 70, 32, 370);
+
+        // Flickering brass resonance lantern on column
+        const flicker = 0.78 + 0.22 * Math.sin(this.time * 4.5 + cx);
+        const lg = ctx.createRadialGradient(cx, 165, 2, cx, 165, 34);
+        lg.addColorStop(0, `rgba(255, 217, 131, ${0.35 * flicker})`);
+        lg.addColorStop(1, "rgba(255, 180, 77, 0)");
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.arc(cx, 165, 34, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffd983";
+        ctx.beginPath();
+        ctx.arc(cx, 165, 3.5, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       // Ambient dust motes
@@ -1607,12 +1689,12 @@
       const def = this.level;
 
       // Chasm abyss mist
-      const mist = ctx.createLinearGradient(0, ABYSS_Y - 120, 0, WORLD_H);
+      const mist = ctx.createLinearGradient(0, ABYSS_Y - 140, 0, WORLD_H);
       mist.addColorStop(0, "rgba(18, 12, 28, 0)");
-      mist.addColorStop(0.65, "rgba(42, 18, 48, 0.55)");
-      mist.addColorStop(1, "rgba(12, 6, 18, 0.96)");
+      mist.addColorStop(0.6, "rgba(42, 18, 48, 0.58)");
+      mist.addColorStop(1, "rgba(12, 6, 18, 0.98)");
       ctx.fillStyle = mist;
-      ctx.fillRect(0, ABYSS_Y - 120, WORLD_W, WORLD_H - (ABYSS_Y - 120));
+      ctx.fillRect(0, ABYSS_Y - 140, WORLD_W, WORLD_H - (ABYSS_Y - 140));
 
       // Subtle abyss hazard spikes along chasm floor
       ctx.fillStyle = "#1c1326";
@@ -1625,6 +1707,9 @@
       ctx.lineTo(1060, WORLD_H);
       ctx.closePath();
       ctx.fill();
+
+      // Central Amphitheater Walkway & Orchestra Promenade (flanked by West & East Chasms)
+      this.drawCentralWalkway(ctx);
 
       // Left Cliff & Terrace
       this.drawCliffMass(ctx, [
@@ -1649,6 +1734,73 @@
       // Highlight brass rail grooves on both terraces
       this.drawTerraceRail(ctx, def.leftTerrace, "#4bf2d4");
       this.drawTerraceRail(ctx, def.rightTerrace, "#ffd983");
+
+      // Subtle Chasm indicators
+      ctx.save();
+      ctx.fillStyle = "rgba(190, 165, 220, 0.28)";
+      ctx.font = "bold 10px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("WEST CHASM", 400, 608);
+      ctx.fillText("EAST CHASM", 880, 608);
+      ctx.restore();
+    }
+
+    drawCentralWalkway(ctx) {
+      const wx0 = 440;
+      const wx1 = 840;
+      const wy = 524;
+
+      ctx.save();
+      // Twin stone arch piers descending into the chasm floor
+      ctx.fillStyle = "#1c1a28";
+      ctx.strokeStyle = "rgba(212, 168, 79, 0.22)";
+      ctx.lineWidth = 1.5;
+      for (const px of [470, 640, 810]) {
+        ctx.fillRect(px - 18, wy + 18, 36, WORLD_H - (wy + 18));
+        ctx.strokeRect(px - 18, wy + 18, 36, WORLD_H - (wy + 18));
+      }
+
+      // Main stone promenade deck
+      const deckGrad = ctx.createLinearGradient(0, wy, 0, wy + 24);
+      deckGrad.addColorStop(0, "#3b3548");
+      deckGrad.addColorStop(1, "#1e1b29");
+      ctx.fillStyle = deckGrad;
+      ctx.strokeStyle = "rgba(212, 168, 79, 0.45)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(wx0, wy, wx1 - wx0, 22, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Brass balustrade railing along the Central Walkway
+      ctx.strokeStyle = "rgba(212, 168, 79, 0.36)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(wx0 + 12, wy - 10);
+      ctx.lineTo(wx1 - 12, wy - 10);
+      for (let bx = wx0 + 14; bx <= wx1 - 14; bx += 32) {
+        ctx.moveTo(bx, wy);
+        ctx.lineTo(bx, wy - 10);
+      }
+      ctx.stroke();
+
+      // Pedestal columns anchoring sentries perched above the Central Walkway
+      for (const s of this.sentries) {
+        if (s.x >= wx0 - 10 && s.x <= wx1 + 10 && s.y < wy) {
+          ctx.strokeStyle = "rgba(212, 168, 79, 0.3)";
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.moveTo(s.x, s.y + 20);
+          ctx.lineTo(s.x, wy);
+          ctx.stroke();
+        }
+      }
+
+      ctx.fillStyle = "rgba(224, 179, 84, 0.45)";
+      ctx.font = "bold 9px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("CENTRAL AMPHITHEATER WALKWAY", 640, wy + 14);
+      ctx.restore();
     }
 
     drawCliffMass(ctx, pts) {
@@ -1865,6 +2017,31 @@
         ctx.lineWidth = isAligned ? 2.5 : 1.6;
         ctx.globalAlpha = isAligned ? 0.72 : 0.45;
         ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Laser indicator photon pulses traveling along sightline
+        const segLen = dist(prism, clippedEnd);
+        if (segLen > 30) {
+          for (let k = 0; k < 3; k++) {
+            const frac = ((this.time * 0.45 + k / 3) % 1);
+            const pt = lerpPt(prism, clippedEnd, frac);
+            ctx.fillStyle = color;
+            ctx.globalAlpha = isAligned ? 0.85 : 0.5;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, isAligned ? 3 : 2.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Dampener impact laser indicator
+        if (minT < 1) {
+          ctx.strokeStyle = "#c896ff";
+          ctx.globalAlpha = 0.9;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(clippedEnd.x, clippedEnd.y, 7, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         ctx.restore();
       };
 
@@ -1889,6 +2066,23 @@
         ctx.setLineDash(net.fullyLocked ? [] : [10, 6]);
         ctx.globalAlpha = 0.85;
         ctx.stroke();
+
+        // Mid-span collimation lock indicator badge
+        if (net.fullyLocked && net.triggeredSentries.length === 0) {
+          const mid = lerpPt(gA.prism, gB.prism, 0.5);
+          ctx.setLineDash([]);
+          ctx.fillStyle = "rgba(12, 18, 28, 0.88)";
+          ctx.strokeStyle = pitchColor;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.roundRect(mid.x - 42, mid.y - 24, 84, 18, 9);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = pitchColor;
+          ctx.font = "bold 9px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("LOCKED · READY", mid.x, mid.y - 12);
+        }
         ctx.restore();
       }
     }
@@ -1898,13 +2092,26 @@
       const note = PITCH_SCALE[node.pitch];
 
       ctx.save();
-      // Selection aura
+      // Selection aura & Vernier degree protractor ticks
       if (isSelected) {
         ctx.beginPath();
         ctx.arc(g.prism.x, g.prism.y, 34 + Math.sin(this.time * 4) * 2, 0, Math.PI * 2);
         ctx.strokeStyle = "rgba(255, 217, 131, 0.55)";
         ctx.lineWidth = 2;
         ctx.stroke();
+
+        ctx.strokeStyle = "rgba(212, 168, 79, 0.45)";
+        ctx.lineWidth = 1.2;
+        for (let deg = -75; deg <= 75; deg += 15) {
+          const r = (deg * Math.PI) / 180;
+          const dx = node.facing * Math.cos(r);
+          const dy = Math.sin(r);
+          const inner = deg % 30 === 0 ? 22 : 25;
+          ctx.beginPath();
+          ctx.moveTo(g.prism.x + dx * inner, g.prism.y + dy * inner);
+          ctx.lineTo(g.prism.x + dx * 29, g.prism.y + dy * 29);
+          ctx.stroke();
+        }
       }
 
       // Brass tripod/carriage base on terrace

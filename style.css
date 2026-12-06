@@ -777,6 +777,119 @@ kbd {
   background: rgba(255, 77, 109, 0.2);
 }
 
+/* Objective & Level Progress Card */
+.hud-objective {
+  position: absolute;
+  top: 72px;
+  left: 14px;
+  width: 248px;
+  padding: 10px 12px;
+  background: rgba(14, 18, 30, 0.82);
+  border: 1px solid var(--border-brass);
+  border-radius: 10px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  z-index: 9;
+  pointer-events: none;
+}
+
+.obj-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.obj-label {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--brass);
+}
+
+.stage-pips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stage-pip {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.stage-pip.cleared {
+  background: rgba(224, 179, 84, 0.22);
+  border-color: var(--brass);
+  color: var(--brass-bright);
+}
+
+.stage-pip.current {
+  background: rgba(75, 242, 212, 0.22);
+  border-color: var(--cyan-laser);
+  color: var(--cyan-laser);
+  box-shadow: 0 0 8px rgba(75, 242, 212, 0.35);
+}
+
+.traversal-bar {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.traversal-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, var(--cyan-laser), var(--brass-bright));
+  transition: width 0.08s linear;
+}
+
+.obj-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+  margin-bottom: 6px;
+  line-height: 1.3;
+}
+
+.obj-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.obj-checklist li {
+  font-size: 11px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.obj-checklist li.done {
+  color: var(--cyan-laser);
+}
+
+.obj-checklist li.warn {
+  color: #ff8fa3;
+}
+
 .stars-row {
   font-size: 38px;
   letter-spacing: 8px;
@@ -813,6 +926,9 @@ kbd {
     left: 8px;
     right: 8px;
     padding: 6px 10px;
+  }
+  .hud-objective {
+    display: none;
   }
   .hud-center {
     display: none;

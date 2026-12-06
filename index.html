@@ -48,6 +48,24 @@
       </div>
     </header>
 
+    <!-- Objective & Level Progress Display -->
+    <aside id="hudObjective" class="hud-objective hidden" aria-label="Level Progress and Objective">
+      <div class="obj-progress-row">
+        <span class="obj-label">CAMPAIGN</span>
+        <div id="stagePips" class="stage-pips"></div>
+        <span id="crossingPct" class="mono-mini">0%</span>
+      </div>
+      <div class="traversal-bar">
+        <div id="traversalFill" class="traversal-fill"></div>
+      </div>
+      <div id="objectiveText" class="obj-title">Objective: Bridge the chasm to the Resonance Arch</div>
+      <ul class="obj-checklist">
+        <li id="chkAlign"><span class="chk-box">•</span> Collimated A ↔ B sightlines</li>
+        <li id="chkPitch"><span class="chk-box">•</span> Synchronized mallet pitch</li>
+        <li id="chkClear"><span class="chk-box">•</span> Clear dampeners &amp; sentries</li>
+      </ul>
+    </aside>
+
     <!-- Bottom Instrument Console -->
     <footer id="hudBottom" class="hud-panel hidden">
       <div class="control-group node-switcher">
