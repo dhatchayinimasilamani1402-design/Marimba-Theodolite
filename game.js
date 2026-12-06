@@ -223,7 +223,7 @@
     {
       id: 5,
       name: "Pendulum Amphitheater",
-      hint: "Route high outside the Full-Band Sentinel's ring, then Strike as the moving dampener swings up clear.",
+      hint: "Route high outside the Full-Band Sentinel's ring, then Strike as the off-beat & moving dampeners clear.",
       startBay: { p0: { x: 60, y: 420 }, p1: { x: 195, y: 420 } },
       leftTerrace: { p0: { x: 195, y: 420 }, p1: { x: 375, y: 345 } },
       rightTerrace: { p0: { x: 905, y: 345 }, p1: { x: 1085, y: 420 } },
@@ -233,6 +233,7 @@
       nodeB: { t: 0.75, angleDeg: -16, pitch: 2 },
       dampeners: [
         { x: 520, y: 445, w: 50, h: 82, moveAxis: null },
+        { x: 520, y: 342, w: 46, h: 66, moveAxis: null, pulseCycle: 10.134, pulseDuty: 0.32, pulseOffset: 0.0 },
         { x: 690, y: 278, w: 54, h: 74, moveAxis: "y", amp: 65, speed: 0.62, phase: 0 }
       ],
       sentries: [
@@ -242,7 +243,7 @@
     {
       id: 6,
       name: "Grand Percussion Finale",
-      hint: "Route high, lock both mallets to F4, and time your Strike when the pendulum baffle rises.",
+      hint: "Route high, lock both mallets to F4, and Strike when both off-beat & pendulum dampeners open.",
       startBay: { p0: { x: 55, y: 330 }, p1: { x: 185, y: 330 } },
       leftTerrace: { p0: { x: 185, y: 330 }, p1: { x: 375, y: 415 } },
       rightTerrace: { p0: { x: 905, y: 415 }, p1: { x: 1095, y: 330 } },
@@ -252,6 +253,7 @@
       nodeB: { t: 0.28, angleDeg: 20, pitch: 0 },
       dampeners: [
         { x: 525, y: 420, w: 52, h: 100, moveAxis: null },
+        { x: 565, y: 325, w: 46, h: 68, moveAxis: null, pulseCycle: 9.817, pulseDuty: 0.32, pulseOffset: 0.175 },
         { x: 765, y: 266, w: 52, h: 72, moveAxis: "y", amp: 66, speed: 0.64, phase: 1.1 }
       ],
       sentries: [
@@ -748,8 +750,12 @@
         ...d,
         baseX: d.x,
         baseY: d.y,
+        active: true,
+        warning: false,
+        cyclePhase: 0,
         hitFlash: 0
       }));
+      this.updateDampeners(0);
 
       this.sentries = def.sentries.map((s) => ({
         ...s,
@@ -951,10 +957,11 @@
       const freqB = PITCH_SCALE[this.nodes[1].pitch].freq;
       const freqDiffHz = Math.abs(freqA - freqB);
 
-      // Check dampener obstruction along straight line A.prism -> B.prism
+      // Check active dampener obstruction along straight line A.prism -> B.prism
       let blockedBy = null;
       let earliestT = 2;
       for (const d of this.dampeners) {
+        if (!d.active) continue;
         const hitT = segmentIntersectsRect(gA.prism, gB.prism, d);
         if (hitT !== null && hitT < earliestT) {
           earliestT = hitT;
@@ -1396,15 +1403,8 @@
         if (m.x > WORLD_W) m.x = 0;
       }
 
-      // Update moving Acoustic Dampeners
-      for (const d of this.dampeners) {
-        if (d.moveAxis === "y") {
-          d.y = d.baseY + Math.sin(this.time * d.speed + d.phase) * d.amp;
-        } else if (d.moveAxis === "x") {
-          d.x = d.baseX + Math.sin(this.time * d.speed + d.phase) * d.amp;
-        }
-        if (d.hitFlash > 0) d.hitFlash = Math.max(0, d.hitFlash - dt * 2.5);
-      }
+      // Update static, moving, and off-beat Acoustic Dampeners
+      this.updateDampeners(dt);
 
       // Decay mallet animations
       for (const n of this.nodes) {
@@ -1551,16 +1551,18 @@
     updateCrossing(dt) {
       const a = this.automaton;
 
-      // Live check: did a moving Acoustic Dampener swing into the active laser viaduct while still crossing it?
+      // Live check: did a moving or off-beat Acoustic Dampener interfere with the active laser viaduct?
       const gA = this.getNodeGeometry(this.nodes[0]);
       const gB = this.getNodeGeometry(this.nodes[1]);
       if (a.x < gB.prism.x) {
         for (const d of this.dampeners) {
+          if (!d.active) continue;
           const hitT = segmentIntersectsRect(gA.prism, gB.prism, d);
           if (hitT !== null) {
             d.hitFlash = 1.0;
             const hitPt = lerpPt(gA.prism, gB.prism, hitT);
             this.spawnBurst(hitPt.x, hitPt.y, "#9a6bff", 22);
+            this.ripples.push({ x: hitPt.x, y: hitPt.y, r: 8, maxR: 80, color: "#c896ff", alpha: 0.9 });
             this.audio.playDampenerThud();
             this.bridgePath = [];
             a.freefall = true;
@@ -1568,7 +1570,8 @@
             a.vy = -40;
             this.state = "FAIL";
             this.failTimer = 1.35;
-            this.showToast("Moving Acoustic Dampener severed the viaduct!", "error", 2.4);
+            const kind = d.pulseCycle ? "Off-Beat" : d.moveAxis ? "Moving" : "Acoustic";
+            this.showToast(`${kind} Dampener severed the viaduct!`, "error", 2.4);
             return;
           }
         }
@@ -2079,7 +2082,32 @@
       ctx.restore();
     }
 
+    updateDampeners(dt) {
+      for (const d of this.dampeners) {
+        if (d.moveAxis === "y") {
+          d.y = d.baseY + Math.sin(this.time * d.speed + d.phase) * d.amp;
+        } else if (d.moveAxis === "x") {
+          d.x = d.baseX + Math.sin(this.time * d.speed + d.phase) * d.amp;
+        }
+
+        if (d.pulseCycle > 0) {
+          const duty = d.pulseDuty || 0.32;
+          const u = (((this.time / d.pulseCycle) + (d.pulseOffset || 0)) % 1 + 1) % 1;
+          d.cyclePhase = u;
+          d.active = u < duty;
+          const secUntilActive = d.active ? 0 : (1 - u) * d.pulseCycle;
+          d.warning = !d.active && secUntilActive <= 0.95;
+        } else {
+          d.active = true;
+          d.warning = false;
+        }
+
+        if (d.hitFlash > 0) d.hitFlash = Math.max(0, d.hitFlash - dt * 2.5);
+      }
+    }
+
     drawDampeners(ctx) {
+      const net = this.evaluateNetwork();
       for (const d of this.dampeners) {
         ctx.save();
         // Track line for oscillating dampeners
@@ -2096,12 +2124,45 @@
 
         const x0 = d.x - d.w / 2;
         const y0 = d.y - d.h / 2;
+        const isBlocking = net.blockedBy === d;
+
+        if (!d.active) {
+          // Dormant off-beat dampener frame + imminent pulse warning indicator
+          ctx.globalAlpha = d.warning ? 0.9 : 0.42;
+          ctx.strokeStyle = d.warning ? "#ffb84d" : "#7b60a6";
+          ctx.fillStyle = d.warning ? "rgba(255, 184, 77, 0.14)" : "rgba(46, 36, 61, 0.22)";
+          ctx.lineWidth = d.warning ? 2.5 : 1.5;
+          ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.roundRect(x0, y0, d.w, d.h, 8);
+          ctx.fill();
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Radial off-beat recharge arc
+          const duty = d.pulseDuty || 0.32;
+          const openProg = clamp((d.cyclePhase - duty) / (1 - duty), 0, 1);
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, 11, -Math.PI / 2, -Math.PI / 2 + openProg * Math.PI * 2);
+          ctx.strokeStyle = d.warning ? "#ffb84d" : "#4bf2d4";
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+
+          ctx.fillStyle = d.warning ? "#ffd983" : "#9be8da";
+          ctx.font = "bold 9px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(d.warning ? "⚠ PULSE!" : "OPEN", d.x, y0 - 6);
+          ctx.restore();
+          continue;
+        }
+
+        // Active acoustic dampener body
         const grad = ctx.createLinearGradient(x0, y0, x0 + d.w, y0 + d.h);
-        grad.addColorStop(0, d.hitFlash > 0 ? "#61398f" : "#2e243d");
+        grad.addColorStop(0, d.hitFlash > 0 || isBlocking ? "#61398f" : "#2e243d");
         grad.addColorStop(1, "#161120");
         ctx.fillStyle = grad;
-        ctx.strokeStyle = d.hitFlash > 0 ? "#c896ff" : "#735499";
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = d.hitFlash > 0 || isBlocking ? "#d7b3ff" : "#735499";
+        ctx.lineWidth = isBlocking ? 3 : 2.5;
 
         ctx.beginPath();
         ctx.roundRect(x0, y0, d.w, d.h, 8);
@@ -2109,7 +2170,7 @@
         ctx.stroke();
 
         // Acoustic felt ribs
-        ctx.strokeStyle = "rgba(180, 140, 230, 0.3)";
+        ctx.strokeStyle = isBlocking ? "rgba(215, 179, 255, 0.55)" : "rgba(180, 140, 230, 0.3)";
         ctx.lineWidth = 1.5;
         for (let ry = y0 + 12; ry < y0 + d.h - 10; ry += 10) {
           ctx.beginPath();
@@ -2118,10 +2179,27 @@
           ctx.stroke();
         }
 
-        ctx.fillStyle = "#bda3e0";
+        // Visual interference & warning aura when blocking sightline
+        if (isBlocking) {
+          const pulse = 3 + Math.sin(this.time * 8) * 2;
+          ctx.strokeStyle = "rgba(200, 150, 255, 0.5)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(x0 - pulse, y0 - pulse, d.w + pulse * 2, d.h + pulse * 2, 10);
+          ctx.stroke();
+        }
+
+        const tag = isBlocking
+          ? "⚠ INTERFERENCE"
+          : d.pulseCycle
+            ? "OFF-BEAT"
+            : d.moveAxis
+              ? "MOVING"
+              : "DAMPENER";
+        ctx.fillStyle = isBlocking ? "#f0d4ff" : "#bda3e0";
         ctx.font = "bold 9px sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("DAMPENER", d.x, y0 - 6);
+        ctx.fillText(tag, d.x, y0 - 6);
         ctx.restore();
       }
     }
@@ -2260,6 +2338,7 @@
         let hitKind = "none";
 
         for (const d of this.dampeners) {
+          if (!d.active) continue;
           const hitT = segmentIntersectsRect(prism, end, d);
           if (hitT !== null && hitT < minT) {
             minT = hitT;
