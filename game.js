@@ -159,6 +159,7 @@
       difficulty: "Easy",
       singleChasm: true,
       tutorial: true,
+      objective: "Learn to align the theodolite and construct the first laser viaduct.",
       hint: "Aim both telescopes at each other (0°), match pitch, then Strike [Space].",
       startBay: { p0: { x: 60, y: 400 }, p1: { x: 210, y: 400 } },
       leftTerrace: { p0: { x: 210, y: 400 }, p1: { x: 345, y: 400 } },
@@ -172,18 +173,23 @@
     },
     {
       id: 2,
-      name: "Obsidian Baffle",
-      difficulty: "Easy",
-      hint: "Slide both nodes up their stone terraces [A/D or drag] to bridge above the dampener.",
-      startBay: { p0: { x: 60, y: 435 }, p1: { x: 200, y: 435 } },
-      leftTerrace: { p0: { x: 200, y: 435 }, p1: { x: 370, y: 365 } },
-      rightTerrace: { p0: { x: 910, y: 365 }, p1: { x: 1080, y: 435 } },
-      goalBay: { p0: { x: 1080, y: 435 }, p1: { x: 1220, y: 435 } },
-      goalX: 1155,
-      nodeA: { t: 0.15, angleDeg: 10, pitch: 2 },
-      nodeB: { t: 0.85, angleDeg: 12, pitch: 2 },
+      name: "Twin Angles",
+      difficulty: "Easy-Medium",
+      objective: "Connect multiple points using accurate laser alignment.",
+      hint: "Aim both nodes at Relay Prism [R1] and match mallet pitch (D4) to bridge the wide chasm.",
+      startBay: { p0: { x: 50, y: 425 }, p1: { x: 175, y: 425 } },
+      leftTerrace: { p0: { x: 175, y: 425 }, p1: { x: 305, y: 385 } },
+      rightTerrace: { p0: { x: 975, y: 385 }, p1: { x: 1105, y: 425 } },
+      goalBay: { p0: { x: 1105, y: 425 }, p1: { x: 1230, y: 425 } },
+      goalX: 1170,
+      relayPoints: [
+        { x: 640, y: 328, label: "R1" }
+      ],
+      nodeA: { t: 0.45, angleDeg: 10, pitch: 1 },
+      nodeB: { t: 0.55, angleDeg: 14, pitch: 4 },
       dampeners: [
-        { x: 640, y: 425, w: 56, h: 88, moveAxis: null }
+        { x: 640, y: 432, w: 58, h: 92, moveAxis: null },
+        { x: 470, y: 430, w: 40, h: 52, moveAxis: "y", amp: 24, speed: 0.55, phase: 0 }
       ],
       sentries: []
     },
@@ -844,7 +850,7 @@
       this.ui.levelNumber.textContent = `STAGE ${def.id} / ${LEVELS.length}`;
       this.ui.levelTitle.textContent = def.name;
       this.ui.hintChip.textContent = def.hint;
-      this.ui.objectiveText.textContent = `Objective: Cross ${def.name} to the Resonance Arch`;
+      this.ui.objectiveText.textContent = `Objective: ${def.objective || `Cross ${def.name} to the Resonance Arch`}`;
       this.renderStagePips();
       this.updateTraversalProgress();
       this.syncHUD();
@@ -1003,9 +1009,13 @@
     evaluateNetwork() {
       const gA = this.getNodeGeometry(this.nodes[0]);
       const gB = this.getNodeGeometry(this.nodes[1]);
+      const relays = (this.level && this.level.relayPoints) || [];
+      const aimTargetA = relays.length > 0 ? relays[0] : gB.prism;
+      const aimTargetB = relays.length > 0 ? relays[relays.length - 1] : gA.prism;
+      const bridgeNodes = [gA.prism, ...relays, gB.prism];
 
-      const targetAngleA = (Math.atan2(gB.prism.y - gA.prism.y, gB.prism.x - gA.prism.x) * 180) / Math.PI;
-      const targetAngleB = (Math.atan2(gA.prism.y - gB.prism.y, gB.prism.x - gA.prism.x) * 180) / Math.PI;
+      const targetAngleA = (Math.atan2(aimTargetA.y - gA.prism.y, aimTargetA.x - gA.prism.x) * 180) / Math.PI;
+      const targetAngleB = (Math.atan2(aimTargetB.y - gB.prism.y, gB.prism.x - aimTargetB.x) * 180) / Math.PI;
 
       const signedErrA = this.nodes[0].angleDeg - targetAngleA;
       const signedErrB = this.nodes[1].angleDeg - targetAngleB;
@@ -1016,29 +1026,53 @@
       const sightBOk = errB <= ALIGN_TOLERANCE_DEG;
       const pitchMatch = this.nodes[0].pitch === this.nodes[1].pitch;
 
-      const spanDist = dist(gA.prism, gB.prism);
-      const slopeDeg = (Math.atan2(gB.prism.y - gA.prism.y, gB.prism.x - gA.prism.x) * 180) / Math.PI;
+      let spanDist = 0;
+      let maxAbsSlope = 0;
+      let slopeDeg = 0;
+      for (let i = 0; i < bridgeNodes.length - 1; i++) {
+        const p0 = bridgeNodes[i];
+        const p1 = bridgeNodes[i + 1];
+        spanDist += dist(p0, p1);
+        const segSlope = (Math.atan2(p1.y - p0.y, p1.x - p0.x) * 180) / Math.PI;
+        if (Math.abs(segSlope) >= maxAbsSlope) {
+          maxAbsSlope = Math.abs(segSlope);
+          slopeDeg = segSlope;
+        }
+      }
+
       const freqA = PITCH_SCALE[this.nodes[0].pitch].freq;
       const freqB = PITCH_SCALE[this.nodes[1].pitch].freq;
       const freqDiffHz = Math.abs(freqA - freqB);
 
-      // Check active dampener obstruction along straight line A.prism -> B.prism
+      // Check active dampener obstruction along every bridge segment
       let blockedBy = null;
       let earliestT = 2;
-      for (const d of this.dampeners) {
-        if (!d.active) continue;
-        const hitT = segmentIntersectsRect(gA.prism, gB.prism, d);
-        if (hitT !== null && hitT < earliestT) {
-          earliestT = hitT;
-          blockedBy = d;
+      let blockedSegIdx = 0;
+      for (let i = 0; i < bridgeNodes.length - 1; i++) {
+        const p0 = bridgeNodes[i];
+        const p1 = bridgeNodes[i + 1];
+        for (const d of this.dampeners) {
+          if (!d.active) continue;
+          const hitT = segmentIntersectsRect(p0, p1, d);
+          if (hitT !== null && (i < blockedSegIdx || !blockedBy || hitT < earliestT)) {
+            earliestT = hitT;
+            blockedBy = d;
+            blockedSegIdx = i;
+          }
         }
       }
 
-      // Check sentry overlap with the laser viaduct (and pitch band)
+      // Check sentry overlap across every laser viaduct segment
       const triggeredSentries = [];
       for (const s of this.sentries) {
-        const { dist: dSeg } = pointToSegmentDist(s, gA.prism, gB.prism);
-        const insideRing = dSeg <= s.radius;
+        let insideRing = false;
+        for (let i = 0; i < bridgeNodes.length - 1; i++) {
+          const { dist: dSeg } = pointToSegmentDist(s, bridgeNodes[i], bridgeNodes[i + 1]);
+          if (dSeg <= s.radius) {
+            insideRing = true;
+            break;
+          }
+        }
         if (insideRing) {
           const trigA = doesPitchTriggerSentry(this.nodes[0].pitch, s.band);
           const trigB = doesPitchTriggerSentry(this.nodes[1].pitch, s.band);
@@ -1054,6 +1088,9 @@
       return {
         gA,
         gB,
+        aimTargetA,
+        aimTargetB,
+        bridgeNodes,
         targetAngleA,
         targetAngleB,
         signedErrA,
@@ -1067,6 +1104,7 @@
         sightBOk,
         pitchMatch,
         blockedBy,
+        blockedSegIdx,
         earliestT,
         pathClear,
         triggeredSentries,
@@ -1303,11 +1341,14 @@
       const dy = worldPt.y - g.prism.y;
       if (dx > 8) {
         let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
-        // Subtle magnetic snap when enabled and within 1.1 deg of partner prism
+        // Subtle magnetic snap when enabled and within 1.1 deg of target prism/relay
         if (this.settings.prismSnap) {
-          const partner = this.getNodeGeometry(this.nodes[1 - nodeIdx]);
-          const pdx = (partner.prism.x - g.prism.x) * node.facing;
-          const pdy = partner.prism.y - g.prism.y;
+          const relays = (this.level && this.level.relayPoints) || [];
+          const targetPt = relays.length > 0
+            ? (nodeIdx === 0 ? relays[0] : relays[relays.length - 1])
+            : this.getNodeGeometry(this.nodes[1 - nodeIdx]).prism;
+          const pdx = (targetPt.x - g.prism.x) * node.facing;
+          const pdy = targetPt.y - g.prism.y;
           const targetDeg = (Math.atan2(pdy, pdx) * 180) / Math.PI;
           if (Math.abs(deg - targetDeg) < 1.1) {
             deg = targetDeg;
@@ -1350,7 +1391,9 @@
       if (net.blockedBy) {
         this.audio.playDampenerThud();
         net.blockedBy.hitFlash = 1.0;
-        const hitPt = lerpPt(net.gA.prism, net.gB.prism, net.earliestT);
+        const p0 = net.bridgeNodes[net.blockedSegIdx];
+        const p1 = net.bridgeNodes[net.blockedSegIdx + 1];
+        const hitPt = lerpPt(p0, p1, net.earliestT);
         this.spawnBurst(hitPt.x, hitPt.y, "#9a6bff", 18);
         this.ripples.push({ x: hitPt.x, y: hitPt.y, r: 8, maxR: 75, color: "#9a6bff", alpha: 0.85 });
         this.showToast("Beam absorbed by Acoustic Dampener! Re-route or time your strike.", "error");
@@ -1406,6 +1449,9 @@
         pts.push(rampStartA);
       }
       pts.push({ ...gA.prism, kind: "laser" });
+      for (const rp of (def.relayPoints || [])) {
+        pts.push({ x: rp.x, y: rp.y, kind: "laser" });
+      }
       pts.push({ ...gB.prism, kind: "laser" });
 
       // Exit abutment ramp onto right terrace
@@ -1619,28 +1665,35 @@
     updateCrossing(dt) {
       const a = this.automaton;
 
-      // Live check: did a moving or off-beat Acoustic Dampener interfere with the active laser viaduct?
+      // Live check: did a moving/off-beat Dampener or patrolling Sentry intercept any active laser segment?
       const gA = this.getNodeGeometry(this.nodes[0]);
       const gB = this.getNodeGeometry(this.nodes[1]);
+      const relays = this.level.relayPoints || [];
+      const laserNodes = [gA.prism, ...relays, gB.prism];
+
       if (a.x < gB.prism.x) {
-        for (const d of this.dampeners) {
-          if (!d.active) continue;
-          const hitT = segmentIntersectsRect(gA.prism, gB.prism, d);
-          if (hitT !== null) {
-            d.hitFlash = 1.0;
-            const hitPt = lerpPt(gA.prism, gB.prism, hitT);
-            this.spawnBurst(hitPt.x, hitPt.y, "#9a6bff", 22);
-            this.ripples.push({ x: hitPt.x, y: hitPt.y, r: 8, maxR: 80, color: "#c896ff", alpha: 0.9 });
-            this.audio.playDampenerThud();
-            this.bridgePath = [];
-            a.freefall = true;
-            a.vx = 60;
-            a.vy = -40;
-            this.state = "FAIL";
-            this.failTimer = 1.35;
-            const kind = d.pulseCycle ? "Off-Beat" : d.moveAxis ? "Moving" : "Acoustic";
-            this.showToast(`${kind} Dampener severed the viaduct!`, "error", 2.4);
-            return;
+        for (let i = 0; i < laserNodes.length - 1; i++) {
+          const p0 = laserNodes[i];
+          const p1 = laserNodes[i + 1];
+          for (const d of this.dampeners) {
+            if (!d.active) continue;
+            const hitT = segmentIntersectsRect(p0, p1, d);
+            if (hitT !== null) {
+              d.hitFlash = 1.0;
+              const hitPt = lerpPt(p0, p1, hitT);
+              this.spawnBurst(hitPt.x, hitPt.y, "#9a6bff", 22);
+              this.ripples.push({ x: hitPt.x, y: hitPt.y, r: 8, maxR: 80, color: "#c896ff", alpha: 0.9 });
+              this.audio.playDampenerThud();
+              this.bridgePath = [];
+              a.freefall = true;
+              a.vx = 60;
+              a.vy = -40;
+              this.state = "FAIL";
+              this.failTimer = 1.35;
+              const kind = d.pulseCycle ? "Off-Beat" : d.moveAxis ? "Moving" : "Acoustic";
+              this.showToast(`${kind} Dampener severed the viaduct!`, "error", 2.4);
+              return;
+            }
           }
         }
       }
@@ -1648,8 +1701,16 @@
       // Live check: did a patrolling Sentry detect the active laser viaduct?
       if (a.x < gB.prism.x) {
         for (const s of this.sentries) {
-          const { dist: dSeg } = pointToSegmentDist(s, gA.prism, gB.prism);
-          const triggered = dSeg <= s.radius && doesPitchTriggerSentry(this.nodes[0].pitch, s.band);
+          let triggered = false;
+          if (doesPitchTriggerSentry(this.nodes[0].pitch, s.band)) {
+            for (let i = 0; i < laserNodes.length - 1; i++) {
+              const { dist: dSeg } = pointToSegmentDist(s, laserNodes[i], laserNodes[i + 1]);
+              if (dSeg <= s.radius) {
+                triggered = true;
+                break;
+              }
+            }
+          }
           if (triggered) {
             s.wakeLevel = Math.min(1, s.wakeLevel + dt * 2.4);
             if (s.wakeLevel >= 0.45) {
@@ -2473,11 +2534,47 @@
       }
     }
 
+    drawRelayPoints(ctx, net) {
+      const relays = (this.level && this.level.relayPoints) || [];
+      for (const rp of relays) {
+        const locked = net.sightAOk && net.sightBOk;
+        const partial = net.sightAOk || net.sightBOk;
+        ctx.save();
+        // Outer harmonic ring
+        ctx.beginPath();
+        ctx.arc(rp.x, rp.y, 18 + Math.sin(this.time * 4) * 1.5, 0, Math.PI * 2);
+        ctx.strokeStyle = locked ? "#4bf2d4" : partial ? "#ffd983" : "rgba(212, 168, 79, 0.7)";
+        ctx.lineWidth = locked ? 2.5 : 1.8;
+        ctx.stroke();
+
+        // Quartz diamond prism
+        ctx.fillStyle = locked ? "#4bf2d4" : "#253048";
+        ctx.strokeStyle = "#ffd983";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(rp.x, rp.y - 12);
+        ctx.lineTo(rp.x + 12, rp.y);
+        ctx.lineTo(rp.x, rp.y + 12);
+        ctx.lineTo(rp.x - 12, rp.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = locked ? "#4bf2d4" : "#ffd983";
+        ctx.font = "bold 9px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(locked ? `${rp.label} · LINKED` : `${rp.label} · RELAY`, rp.x, rp.y - 23);
+        ctx.restore();
+      }
+    }
+
     drawSightlinesAndBridge(ctx, net) {
-      const { gA, gB } = net;
+      const { gA, gB, bridgeNodes, aimTargetA, aimTargetB } = net;
       const pitchColor = PITCH_SCALE[this.nodes[0].pitch].color;
 
-      // Solid Laser Viaduct when CROSSING (animates twin-beam crystallization then pulses harmonically)
+      this.drawRelayPoints(ctx, net);
+
+      // Solid Laser Viaduct when CROSSING (supports both straight and multi-point Twin-Angle viaducts)
       if (this.state === "CROSSING" && this.bridgePath.length > 0) {
         ctx.save();
         const prog = clamp(this.bridgeBuild, 0, 1);
@@ -2487,9 +2584,8 @@
         ctx.lineWidth = 8;
 
         if (prog < 1) {
-          const half = prog * 0.5;
-          const endA = lerpPt(gA.prism, gB.prism, half);
-          const endB = lerpPt(gB.prism, gA.prism, half);
+          const endA = lerpPt(gA.prism, aimTargetA, prog * (bridgeNodes.length > 2 ? 1 : 0.5));
+          const endB = lerpPt(gB.prism, aimTargetB, prog * (bridgeNodes.length > 2 ? 1 : 0.5));
           ctx.beginPath();
           ctx.moveTo(gA.prism.x, gA.prism.y);
           ctx.lineTo(endA.x, endA.y);
@@ -2498,29 +2594,34 @@
           ctx.stroke();
         } else {
           ctx.beginPath();
-          ctx.moveTo(gA.prism.x, gA.prism.y);
-          ctx.lineTo(gB.prism.x, gB.prism.y);
+          ctx.moveTo(bridgeNodes[0].x, bridgeNodes[0].y);
+          for (let i = 1; i < bridgeNodes.length; i++) {
+            ctx.lineTo(bridgeNodes[i].x, bridgeNodes[i].y);
+          }
           ctx.stroke();
 
-          // Bright white core + subtle acoustic standing-wave shimmer
+          // Bright white core + subtle acoustic standing-wave shimmer per segment
           ctx.shadowBlur = 0;
           ctx.strokeStyle = "#ffffff";
           ctx.lineWidth = 2.5;
           ctx.stroke();
 
-          // Standing harmonic wave nodes along the straight viaduct
-          const waveCount = 24;
-          ctx.beginPath();
-          for (let i = 0; i <= waveCount; i++) {
-            const f = i / waveCount;
-            const pt = lerpPt(gA.prism, gB.prism, f);
-            const amp = Math.sin(f * Math.PI) * 4 * Math.sin(this.time * 14 + f * 18);
-            if (i === 0) ctx.moveTo(pt.x, pt.y + amp);
-            else ctx.lineTo(pt.x, pt.y + amp);
+          for (let s = 0; s < bridgeNodes.length - 1; s++) {
+            const p0 = bridgeNodes[s];
+            const p1 = bridgeNodes[s + 1];
+            const waveCount = 18;
+            ctx.beginPath();
+            for (let i = 0; i <= waveCount; i++) {
+              const f = i / waveCount;
+              const pt = lerpPt(p0, p1, f);
+              const amp = Math.sin(f * Math.PI) * 3.5 * Math.sin(this.time * 14 + f * 16 + s);
+              if (i === 0) ctx.moveTo(pt.x, pt.y + amp);
+              else ctx.lineTo(pt.x, pt.y + amp);
+            }
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
           }
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
         }
         ctx.restore();
         return;
@@ -2649,16 +2750,25 @@
         ctx.restore();
       };
 
-      drawRay(gA.prism, gA.dir, gB.prism, net.sightAOk ? "#4bf2d4" : "#80d8ff", net.sightAOk);
-      drawRay(gB.prism, gB.dir, gA.prism, net.sightBOk ? "#4bf2d4" : "#ffd983", net.sightBOk);
+      drawRay(gA.prism, gA.dir, aimTargetA, net.sightAOk ? "#4bf2d4" : "#80d8ff", net.sightAOk);
+      drawRay(gB.prism, gB.dir, aimTargetB, net.sightBOk ? "#4bf2d4" : "#ffd983", net.sightBOk);
 
       // Preview locked span when both nodes are aligned & pitch matched
       if (net.sightAOk && net.sightBOk) {
         ctx.save();
-        const spanEnd = net.blockedBy ? lerpPt(gA.prism, gB.prism, net.earliestT) : gB.prism;
         ctx.beginPath();
-        ctx.moveTo(gA.prism.x, gA.prism.y);
-        ctx.lineTo(spanEnd.x, spanEnd.y);
+        ctx.moveTo(bridgeNodes[0].x, bridgeNodes[0].y);
+        if (net.blockedBy) {
+          for (let i = 1; i <= net.blockedSegIdx; i++) {
+            ctx.lineTo(bridgeNodes[i].x, bridgeNodes[i].y);
+          }
+          const hitPt = lerpPt(bridgeNodes[net.blockedSegIdx], bridgeNodes[net.blockedSegIdx + 1], net.earliestT);
+          ctx.lineTo(hitPt.x, hitPt.y);
+        } else {
+          for (let i = 1; i < bridgeNodes.length; i++) {
+            ctx.lineTo(bridgeNodes[i].x, bridgeNodes[i].y);
+          }
+        }
         ctx.strokeStyle = net.blockedBy
           ? "#9a6bff"
           : net.triggeredSentries.length > 0
@@ -2673,7 +2783,9 @@
 
         // Mid-span collimation lock indicator badge
         if (net.fullyLocked && net.triggeredSentries.length === 0) {
-          const mid = lerpPt(gA.prism, gB.prism, 0.5);
+          const mid = bridgeNodes.length > 2
+            ? { x: bridgeNodes[1].x, y: bridgeNodes[1].y + 26 }
+            : lerpPt(gA.prism, gB.prism, 0.5);
           ctx.setLineDash([]);
           ctx.fillStyle = "rgba(12, 18, 28, 0.88)";
           ctx.strokeStyle = pitchColor;
