@@ -274,29 +274,56 @@
     },
     {
       id: 5,
-      name: "Pendulum Amphitheater",
+      name: "Resonance Maze",
       difficulty: "Hard",
-      hint: "Route high outside the patrolling Full-Band Sentinel's ring, then Strike as the off-beat & moving dampeners clear.",
-      startBay: { p0: { x: 60, y: 420 }, p1: { x: 195, y: 420 } },
-      leftTerrace: { p0: { x: 195, y: 420 }, p1: { x: 375, y: 345 } },
-      rightTerrace: { p0: { x: 905, y: 345 }, p1: { x: 1085, y: 420 } },
-      goalBay: { p0: { x: 1085, y: 420 }, p1: { x: 1220, y: 420 } },
-      goalX: 1155,
-      nodeA: { t: 0.25, angleDeg: 16, pitch: 4 },
-      nodeB: { t: 0.75, angleDeg: -16, pitch: 2 },
+      alignToleranceDeg: 1.25,
+      multiChasm: true,
+      objective: "Thread the 5-node resonance maze across multiple chasms with narrow tolerances and complex timing.",
+      hint: "Raise A & B high, tune both to F4, aim (±1.25°) into T1/T3, and Strike as the double off-beat & pendulums open.",
+      startBay: { p0: { x: 50, y: 420 }, p1: { x: 175, y: 420 } },
+      leftTerrace: { p0: { x: 175, y: 420 }, p1: { x: 315, y: 345 } },
+      rightTerrace: { p0: { x: 965, y: 345 }, p1: { x: 1105, y: 420 } },
+      goalBay: { p0: { x: 1105, y: 420 }, p1: { x: 1230, y: 420 } },
+      goalX: 1170,
+      relayPoints: [
+        { x: 450, y: 305, label: "T1", isTheodolite: true },
+        { x: 640, y: 400, label: "T2", isTheodolite: true },
+        { x: 830, y: 305, label: "T3", isTheodolite: true }
+      ],
+      nodeA: { t: 0.15, angleDeg: 18, pitch: 0 },
+      nodeB: { t: 0.85, angleDeg: -18, pitch: 6 },
       dampeners: [
-        { x: 520, y: 445, w: 50, h: 82, moveAxis: null },
-        { x: 520, y: 342, w: 46, h: 66, moveAxis: null, pulseCycle: 10.134, pulseDuty: 0.32, pulseOffset: 0.0 },
-        { x: 690, y: 278, w: 54, h: 74, moveAxis: "y", amp: 65, speed: 0.62, phase: 0 }
+        { x: 315, y: 395, w: 46, h: 84, moveAxis: null },
+        { x: 965, y: 395, w: 46, h: 84, moveAxis: null },
+        { x: 395, y: 262, w: 40, h: 58, moveAxis: "y", amp: 60, speed: 0.62, phase: 0 },
+        {
+          x: 735,
+          y: 352,
+          w: 42,
+          h: 56,
+          moveAxis: null,
+          pulseCycle: 10.134,
+          pulseWindows: [[0.0, 0.16], [0.26, 0.40]],
+          pulseOffset: 0.0
+        },
+        { x: 895, y: 262, w: 40, h: 58, moveAxis: "y", amp: 60, speed: 0.62, phase: 0.15 }
       ],
       sentries: [
         {
-          x: 640,
-          y: 492,
-          radius: 125,
-          band: "all",
-          name: "Full-Band Sentinel",
-          patrol: { type: "walkway_pingpong", minX: 490, maxX: 790, speed: 0.85, phase: 0.6 }
+          x: 525,
+          y: 486,
+          radius: 130,
+          band: "treble",
+          name: "Treble Owl",
+          patrol: { type: "walkway_pingpong", minX: 465, maxX: 590, speed: 0.85, phase: 0 }
+        },
+        {
+          x: 755,
+          y: 490,
+          radius: 130,
+          band: "bass",
+          name: "Bass Sentry",
+          patrol: { type: "march_pause", minX: 690, maxX: 815, speed: 0.85, phase: Math.PI }
         }
       ]
     },
@@ -2170,6 +2197,10 @@
       ctx.textAlign = "center";
       if (def.singleChasm) {
         ctx.fillText("AMPHITHEATER CHASM", 640, 608);
+      } else if (def.multiChasm) {
+        ctx.fillText("WEST CHASM", 370, 608);
+        ctx.fillText("MAZE CHASM", 555, 608);
+        ctx.fillText("EAST CHASM", 910, 608);
       } else {
         ctx.fillText("WEST CHASM", 400, 608);
         ctx.fillText("EAST CHASM", 880, 608);
@@ -2579,23 +2610,51 @@
         ctx.lineWidth = locked ? 2.5 : 1.8;
         ctx.stroke();
 
-        // Quartz diamond prism
-        ctx.fillStyle = locked ? "#4bf2d4" : "#253048";
-        ctx.strokeStyle = "#ffd983";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(rp.x, rp.y - 12);
-        ctx.lineTo(rp.x + 12, rp.y);
-        ctx.lineTo(rp.x, rp.y + 12);
-        ctx.lineTo(rp.x - 12, rp.y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+        if (rp.isTheodolite) {
+          // Interconnected Relay Theodolite with dual brass barrels & rosewood bar
+          ctx.fillStyle = "#5c3422";
+          ctx.strokeStyle = "#d4a84f";
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.roundRect(rp.x - 14, rp.y + 11, 28, 6, 2);
+          ctx.fill();
+          ctx.stroke();
 
-        ctx.fillStyle = locked ? "#4bf2d4" : "#ffd983";
-        ctx.font = "bold 9px sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText(locked ? `${rp.label} · LINKED` : `${rp.label} · RELAY`, rp.x, rp.y - 23);
+          ctx.fillStyle = "#d4a84f";
+          ctx.strokeStyle = "#2b1d0e";
+          ctx.beginPath();
+          ctx.roundRect(rp.x - 16, rp.y - 4, 32, 8, 3);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = locked ? "#4bf2d4" : "#ffd983";
+          ctx.beginPath();
+          ctx.arc(rp.x, rp.y, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = locked ? "#4bf2d4" : "#ffd983";
+          ctx.font = "bold 9px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(locked ? `${rp.label} · SYNCED` : `${rp.label} · NODE`, rp.x, rp.y - 23);
+        } else {
+          // Quartz diamond prism
+          ctx.fillStyle = locked ? "#4bf2d4" : "#253048";
+          ctx.strokeStyle = "#ffd983";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(rp.x, rp.y - 12);
+          ctx.lineTo(rp.x + 12, rp.y);
+          ctx.lineTo(rp.x, rp.y + 12);
+          ctx.lineTo(rp.x - 12, rp.y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = locked ? "#4bf2d4" : "#ffd983";
+          ctx.font = "bold 9px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(locked ? `${rp.label} · LINKED` : `${rp.label} · RELAY`, rp.x, rp.y - 23);
+        }
         ctx.restore();
       }
     }
