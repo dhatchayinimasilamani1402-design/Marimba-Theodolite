@@ -742,6 +742,8 @@
         clearStats: $("clearStats"),
         clearBreakdown: $("clearBreakdown"),
         victoryStats: $("victoryStats"),
+        victoryRank: $("victoryRank"),
+        victoryGrid: $("victoryGrid"),
         btnPlay: $("btnPlay"),
         btnMute: $("btnMute"),
         btnMenuMute: $("btnMenuMute"),
@@ -826,6 +828,7 @@
         saveProgress(this.progress);
         this.ui.btnResetProgress.textContent = "Progress Cleared";
         this.updatePlayButtonLabel();
+        if (this.level) this.renderStagePips();
       });
 
       $("btnNodeA").addEventListener("click", () => this.selectNode(0));
@@ -949,6 +952,8 @@
       this.activeNode = 0;
       this.strikesThisStage = 0;
       this.wasLocked = false;
+      this.failTimer = 0;
+      this.toastTimer = 0;
       this.particles = [];
       this.ripples = [];
       this.bridgePath = [];
@@ -957,6 +962,7 @@
       this.pitchHold.dir = 0;
       this.shake = { mag: 0, time: 0 };
       this._lastHudSig = "";
+      this.ui.toastBanner.classList.add("hidden");
 
       this.nodes = [
         {
@@ -1397,6 +1403,12 @@
         } else if (!this.ui.overlayExit.classList.contains("hidden")) {
           this.ui.overlayExit.classList.add("hidden");
           this.returnToMainMenu();
+        } else if (this.state === "CLEAR") {
+          this.ui.overlayClear.classList.add("hidden");
+          this.openLevelSelect();
+        } else if (this.state === "VICTORY") {
+          this.ui.overlayVictory.classList.add("hidden");
+          this.returnToMainMenu();
         } else if (this.state === "PLAYING" || this.state === "CROSSING") {
           this.openLevelSelect();
         }
@@ -1425,6 +1437,27 @@
         } else {
           this.showVictory();
         }
+        return;
+      }
+
+      if (this.state === "CLEAR" && e.code === "KeyR") {
+        e.preventDefault();
+        this.ui.overlayClear.classList.add("hidden");
+        this.loadLevel(this.levelIndex, true);
+        return;
+      }
+
+      if (this.state === "VICTORY" && (e.code === "Space" || e.code === "Enter")) {
+        e.preventDefault();
+        this.ui.overlayVictory.classList.add("hidden");
+        this.openLevelSelect();
+        return;
+      }
+
+      if (this.state === "VICTORY" && e.code === "KeyR") {
+        e.preventDefault();
+        this.ui.overlayVictory.classList.add("hidden");
+        this.loadLevel(0, true);
         return;
       }
 
@@ -2180,8 +2213,30 @@
 
     showVictory() {
       this.state = "VICTORY";
+      this.audio.playTestChord();
+      this.spawnBurst(640, 260, "#ffd983", 32);
+      this.spawnBurst(640, 320, "#4bf2d4", 24);
       const totalStars = LEVELS.reduce((sum, l) => sum + (this.progress.stars[l.id] || 0), 0);
-      this.ui.victoryStats.textContent = `You aligned every two-node marimba network, bridged all six chasms, and earned ${totalStars} / ${LEVELS.length * 3} acoustic resonance stars.`;
+      const maxStars = LEVELS.length * 3;
+      const rank = totalStars === maxStars
+        ? "MASTER OF HARMONIC COLLIMATION · 100%"
+        : totalStars >= maxStars - 3
+          ? "GRAND ACOUSTIC ARCHITECT"
+          : "RESONANCE SURVEYOR";
+      this.ui.victoryRank.textContent = rank;
+      this.ui.victoryStats.textContent = `You aligned every two-node marimba network, bridged all six chasms, and earned ${totalStars} / ${maxStars} acoustic resonance stars.`;
+      this.ui.victoryGrid.innerHTML = "";
+      for (const lvl of LEVELS) {
+        const s = this.progress.stars[lvl.id] || 0;
+        const cell = document.createElement("div");
+        cell.className = s === 3 ? "victory-cell max-stars" : "victory-cell";
+        cell.innerHTML = `
+          <span class="vc-stage">STAGE ${lvl.id}</span>
+          <span class="vc-name">${lvl.name}</span>
+          <span class="vc-stars">${"★".repeat(s)}${"☆".repeat(3 - s)}</span>
+        `;
+        this.ui.victoryGrid.appendChild(cell);
+      }
       this.ui.overlayVictory.classList.remove("hidden");
     }
 
