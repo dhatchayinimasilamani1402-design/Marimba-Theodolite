@@ -735,9 +735,12 @@
         overlayClear: $("overlayClear"),
         overlayVictory: $("overlayVictory"),
         levelGrid: $("levelGrid"),
+        levelSummary: $("levelSummary"),
+        btnUnlockAll: $("btnUnlockAll"),
         clearStars: $("clearStars"),
         clearTitle: $("clearTitle"),
         clearStats: $("clearStats"),
+        clearBreakdown: $("clearBreakdown"),
         victoryStats: $("victoryStats"),
         btnPlay: $("btnPlay"),
         btnMute: $("btnMute"),
@@ -860,8 +863,22 @@
         this.ui.overlayClear.classList.add("hidden");
         this.loadLevel(this.levelIndex, true);
       });
+      $("btnClearLevels").addEventListener("click", () => {
+        this.ui.overlayClear.classList.add("hidden");
+        this.openLevelSelect();
+      });
       $("btnVictoryReplay").addEventListener("click", () => {
         this.ui.overlayVictory.classList.add("hidden");
+        this.openLevelSelect();
+      });
+      $("btnVictoryMenu").addEventListener("click", () => {
+        this.ui.overlayVictory.classList.add("hidden");
+        this.returnToMainMenu();
+      });
+      this.ui.btnUnlockAll.addEventListener("click", () => {
+        this.progress.unlocked = LEVELS.length;
+        saveProgress(this.progress);
+        this.updatePlayButtonLabel();
         this.openLevelSelect();
       });
 
@@ -1110,21 +1127,44 @@
 
     openLevelSelect() {
       this.ui.levelGrid.innerHTML = "";
+      let clearedCount = 0;
+      let totalStars = 0;
+
       LEVELS.forEach((lvl, i) => {
         const unlocked = i + 1 <= this.progress.unlocked;
         const stars = this.progress.stars[lvl.id] || 0;
+        const cleared = stars > 0;
+        if (cleared) clearedCount++;
+        totalStars += stars;
+
+        const isCurrent = unlocked && !cleared && i + 1 === this.progress.unlocked;
         const card = document.createElement("button");
         card.className = "level-card";
+        if (cleared) card.classList.add("cleared");
+        if (isCurrent) card.classList.add("current");
         card.disabled = !unlocked;
+
         const starStr = "★".repeat(stars) + "☆".repeat(3 - stars);
+        const statusStr = !unlocked
+          ? "🔒 Locked"
+          : cleared
+            ? "✓ Cleared"
+            : isCurrent
+              ? "▶ Next Stage"
+              : "○ Unlocked";
+
         card.innerHTML = `
           <span class="lc-num">STAGE ${lvl.id} · ${(lvl.difficulty || "Normal").toUpperCase()}</span>
           <span class="lc-title">${lvl.name}</span>
-          <span class="lc-stars">${unlocked ? starStr : "🔒 Locked"}</span>
+          <span class="lc-stars">${unlocked ? starStr : "☆☆☆"}</span>
+          <span class="lc-status">${statusStr}</span>
         `;
         card.addEventListener("click", () => this.loadLevel(i, true));
         this.ui.levelGrid.appendChild(card);
       });
+
+      this.ui.levelSummary.textContent = `Chambers Cleared: ${clearedCount} / ${LEVELS.length} · Stars: ${totalStars} / ${LEVELS.length * 3} ★`;
+      this.ui.btnUnlockAll.classList.toggle("hidden", this.progress.unlocked >= LEVELS.length);
       this.ui.overlayLevels.classList.remove("hidden");
     }
 
@@ -2116,6 +2156,12 @@
       this.ui.clearStars.textContent = "★".repeat(stars) + "☆".repeat(3 - stars);
       this.ui.clearTitle.textContent = `${this.level.name} — Harmonized!`;
       this.ui.clearStats.textContent = `Strikes: ${this.strikesThisStage} · Collimation Error: ${maxErr.toFixed(2)}° · Note: ${PITCH_SCALE[this.nodes[0].pitch].name}`;
+      this.ui.clearBreakdown.innerHTML = `
+        <span class="star-chip earned">★ Viaduct Completed</span>
+        <span class="star-chip ${this.strikesThisStage <= 1 ? "earned" : ""}">${this.strikesThisStage <= 1 ? "★" : "☆"} Single-Strike Run</span>
+        <span class="star-chip ${this.strikesThisStage <= 1 && maxErr <= PERFECT_TOLERANCE_DEG ? "earned" : ""}">${this.strikesThisStage <= 1 && maxErr <= PERFECT_TOLERANCE_DEG ? "★" : "☆"} Precision ≤ ${PERFECT_TOLERANCE_DEG}°</span>
+      `;
+      this.renderStagePips();
       const btnNext = document.getElementById("btnNextLevel");
       btnNext.textContent = this.levelIndex + 1 < LEVELS.length ? "Next Amphitheater →" : "Claim Mastery ✦";
       this.ui.overlayClear.classList.remove("hidden");

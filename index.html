@@ -242,6 +242,10 @@
           <h2>Amphitheater Chambers</h2>
           <button id="btnCloseLevels" class="btn-secondary btn-back">← Back</button>
         </div>
+        <div class="level-summary">
+          <span id="levelSummary" class="summary-text">Chambers Cleared: 0 / 6 · Stars: 0 / 18 ★</span>
+          <button id="btnUnlockAll" class="btn-icon" title="Unlock all 6 stages for free practice">Unlock All</button>
+        </div>
         <div id="levelGrid" class="level-grid"></div>
       </div>
     </div>
@@ -354,9 +358,11 @@
         <div id="clearStars" class="stars-row">★★★</div>
         <h2 id="clearTitle">Viaduct Harmonized</h2>
         <p id="clearStats" class="result-stats"></p>
+        <div id="clearBreakdown" class="clear-breakdown"></div>
         <div class="hero-actions">
           <button id="btnNextLevel" class="btn-primary">Next Amphitheater →</button>
           <button id="btnReplayLevel" class="btn-secondary">Replay Stage</button>
+          <button id="btnClearLevels" class="btn-secondary">All Stages</button>
         </div>
       </div>
     </div>
@@ -370,6 +376,7 @@
         <p id="victoryStats" class="lore"></p>
         <div class="hero-actions">
           <button id="btnVictoryReplay" class="btn-primary">Select Any Stage</button>
+          <button id="btnVictoryMenu" class="btn-secondary">Main Menu</button>
         </div>
       </div>
     </div>
