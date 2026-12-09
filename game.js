@@ -952,6 +952,11 @@
       this.particles = [];
       this.ripples = [];
       this.bridgePath = [];
+      this.bridgeBuild = 0;
+      this.holdAction = null;
+      this.pitchHold.dir = 0;
+      this.shake = { mag: 0, time: 0 };
+      this._lastHudSig = "";
 
       this.nodes = [
         {
@@ -1008,6 +1013,9 @@
         this.state = "PLAYING";
         this.ui.overlayTitle.classList.add("hidden");
         this.ui.overlayLevels.classList.add("hidden");
+        this.ui.overlayHelp.classList.add("hidden");
+        this.ui.overlaySettings.classList.add("hidden");
+        this.ui.overlayExit.classList.add("hidden");
         this.ui.overlayClear.classList.add("hidden");
         this.ui.overlayVictory.classList.add("hidden");
         this.ui.hudTop.classList.remove("hidden");
@@ -1469,6 +1477,20 @@
       }
     }
 
+    hitTestNodeControl(pt) {
+      for (let i = 0; i < 2; i++) {
+        const g = this.getNodeGeometry(this.nodes[i]);
+        // Carriage wheels/chassis sits along g.base.y .. g.base.y+18; prism & sight turret sit above
+        if (Math.abs(pt.x - g.base.x) <= 22 && pt.y >= g.base.y - 4 && pt.y <= g.base.y + 20) {
+          return { index: i, mode: "rail" };
+        }
+        if (dist(pt, g.prism) <= 42) {
+          return { index: i, mode: "aim" };
+        }
+      }
+      return null;
+    }
+
     onMouseDown(e) {
       if (this.state !== "PLAYING") return;
       this.audio.ensureContext();
@@ -1477,21 +1499,12 @@
       this.mouse.y = pt.y;
       this.mouse.down = true;
 
-      // Check if clicking near either Node A or Node B
-      for (let i = 0; i < 2; i++) {
-        const g = this.getNodeGeometry(this.nodes[i]);
-        if (dist(pt, g.base) <= 28) {
-          this.selectNode(i);
-          this.mouse.dragMode = "rail";
-          this.mouse.dragNode = i;
-          return;
-        }
-        if (dist(pt, g.prism) <= 42) {
-          this.selectNode(i);
-          this.mouse.dragMode = "aim";
-          this.mouse.dragNode = i;
-          return;
-        }
+      const hit = this.hitTestNodeControl(pt);
+      if (hit) {
+        this.selectNode(hit.index);
+        this.mouse.dragMode = hit.mode;
+        this.mouse.dragNode = hit.index;
+        return;
       }
 
       // Otherwise drag-aim the currently selected node
@@ -1508,18 +1521,8 @@
 
       // Update hover cursor feedback while PLAYING
       if (!this.mouse.down && this.state === "PLAYING" && this.mouse.inside) {
-        let hover = null;
-        for (let i = 0; i < 2; i++) {
-          const g = this.getNodeGeometry(this.nodes[i]);
-          if (dist(pt, g.base) <= 28) {
-            hover = "rail";
-            break;
-          }
-          if (dist(pt, g.prism) <= 42) {
-            hover = "aim";
-            break;
-          }
-        }
+        const hit = this.hitTestNodeControl(pt);
+        const hover = hit ? hit.mode : null;
         this.mouse.hoverTarget = hover;
         this.canvas.style.cursor = hover === "rail" ? "grab" : hover === "aim" ? "pointer" : "crosshair";
       }
@@ -1717,6 +1720,9 @@
           color
         });
       }
+      if (this.particles.length > 250) {
+        this.particles.splice(0, this.particles.length - 250);
+      }
     }
 
     // ====================================================================
@@ -1781,40 +1787,45 @@
 
       // Ambient acoustic dampener suppression motes & locked-beam harmonic shimmer particles
       if (this.state === "PLAYING" || this.state === "CROSSING") {
-        for (const d of this.dampeners) {
-          if (d.active && Math.random() < 0.08) {
-            this.particles.push({
-              x: d.x + (Math.random() - 0.5) * d.w,
-              y: d.y + (Math.random() - 0.5) * d.h,
-              vx: (Math.random() - 0.5) * 14,
-              vy: -12 - Math.random() * 14,
-              gravity: 0,
-              life: 0.45,
-              maxLife: 0.45,
-              r: 1.8,
-              color: "#9a6bff"
-            });
+        if (this.particles.length < 250) {
+          for (const d of this.dampeners) {
+            if (d.active && Math.random() < 0.08 && this.particles.length < 250) {
+              this.particles.push({
+                x: d.x + (Math.random() - 0.5) * d.w,
+                y: d.y + (Math.random() - 0.5) * d.h,
+                vx: (Math.random() - 0.5) * 14,
+                vy: -12 - Math.random() * 14,
+                gravity: 0,
+                life: 0.45,
+                maxLife: 0.45,
+                r: 1.8,
+                color: "#9a6bff"
+              });
+            }
+          }
+          if (this.wasLocked && Math.random() < 0.22 && this.particles.length < 250) {
+            const netNow = this.evaluateNetwork();
+            const segs = netNow.laserSegments;
+            if (segs.length > 0) {
+              const [p0, p1] = segs[Math.floor(Math.random() * segs.length)];
+              const pt = lerpPt(p0, p1, Math.random());
+              this.particles.push({
+                x: pt.x,
+                y: pt.y,
+                vx: (Math.random() - 0.5) * 18,
+                vy: -18 - Math.random() * 18,
+                gravity: 0,
+                life: 0.4,
+                maxLife: 0.4,
+                r: 1.9,
+                color: PITCH_SCALE[this.nodes[0].pitch].color
+              });
+            }
           }
         }
-        if (this.wasLocked && Math.random() < 0.22) {
-          const netNow = this.evaluateNetwork();
-          const segs = netNow.laserSegments;
-          if (segs.length > 0) {
-            const [p0, p1] = segs[Math.floor(Math.random() * segs.length)];
-            const pt = lerpPt(p0, p1, Math.random());
-            this.particles.push({
-              x: pt.x,
-              y: pt.y,
-              vx: (Math.random() - 0.5) * 18,
-              vy: -18 - Math.random() * 18,
-              gravity: 0,
-              life: 0.4,
-              maxLife: 0.4,
-              r: 1.9,
-              color: PITCH_SCALE[this.nodes[0].pitch].color
-            });
-          }
-        }
+      }
+      if (this.ripples.length > 40) {
+        this.ripples.splice(0, this.ripples.length - 40);
       }
 
       // Toast countdown
@@ -2227,24 +2238,52 @@
     }
 
     updateStatusPills(net) {
-      this.setPill(this.ui.pillSightA, net.sightAOk, false);
-      this.setPill(this.ui.pillSightB, net.sightBOk, false);
-      this.setPill(this.ui.pillPitch, net.pitchMatch, false);
-      this.setPill(this.ui.pillPath, net.pathClear && net.triggeredSentries.length === 0, !net.pathClear || net.triggeredSentries.length > 0);
-
-      const alignOk = net.sightAOk && net.sightBOk;
-      const clearOk = net.pathClear && net.triggeredSentries.length === 0;
-      this.setChecklistItem(this.ui.chkAlign, alignOk, false);
-      this.setChecklistItem(this.ui.chkPitch, net.pitchCalibrated, false);
-      this.setChecklistItem(this.ui.chkClear, clearOk && alignOk, !clearOk);
-
-      // Alignment Percentage (0%..100%)
       const tolDeg = (this.level && this.level.alignToleranceDeg) || ALIGN_TOLERANCE_DEG;
       const scoreA = clamp(1 - Math.max(0, net.errA - tolDeg * 0.25) / 24, 0, 1);
       const scoreB = clamp(1 - Math.max(0, net.errB - tolDeg * 0.25) / 24, 0, 1);
       const alignPct = net.sightAOk && net.sightBOk && net.errA < 0.45 && net.errB < 0.45
         ? 100
         : Math.round(((scoreA + scoreB) * 0.5) * 100);
+      const activeSignedErr = this.activeNode === 0 ? net.signedErrA : net.signedErrB;
+      const needlePct = 50 + clamp(activeSignedErr / 15, -1, 1) * 46;
+      const activeAligned = this.activeNode === 0 ? net.sightAOk : net.sightBOk;
+      const sentryThreat = net.triggeredSentries.length;
+      const maxWake = this.sentries && this.sentries.length > 0
+        ? this.sentries.reduce((m, s) => Math.max(m, s.awake ? 100 : Math.round(s.wakeLevel * 100)), 0)
+        : -1;
+      const hudSig = [
+        this.state,
+        this.activeNode,
+        net.sightAOk ? 1 : 0,
+        net.sightBOk ? 1 : 0,
+        net.pitchMatch ? 1 : 0,
+        net.pitchCalibrated ? 1 : 0,
+        net.pathClear ? 1 : 0,
+        sentryThreat,
+        maxWake,
+        alignPct,
+        Math.round(net.spanDist),
+        net.slopeDeg.toFixed(1),
+        net.errA.toFixed(1),
+        net.errB.toFixed(1),
+        needlePct.toFixed(1),
+        this.nodes[0].pitch,
+        this.nodes[1].pitch
+      ].join("|");
+      if (hudSig === this._lastHudSig) return;
+      this._lastHudSig = hudSig;
+
+      this.setPill(this.ui.pillSightA, net.sightAOk, false);
+      this.setPill(this.ui.pillSightB, net.sightBOk, false);
+      this.setPill(this.ui.pillPitch, net.pitchMatch, false);
+      this.setPill(this.ui.pillPath, net.pathClear && sentryThreat === 0, !net.pathClear || sentryThreat > 0);
+
+      const alignOk = net.sightAOk && net.sightBOk;
+      const clearOk = net.pathClear && sentryThreat === 0;
+      this.setChecklistItem(this.ui.chkAlign, alignOk, false);
+      this.setChecklistItem(this.ui.chkPitch, net.pitchCalibrated, false);
+      this.setChecklistItem(this.ui.chkClear, clearOk && alignOk, !clearOk);
+
       this.ui.alignPctVal.textContent = `${alignPct}%`;
       this.ui.alignPctFill.style.width = `${alignPct}%`;
 
@@ -2269,13 +2308,10 @@
       }
 
       // Vernier Alignment Deviation Gauge for Active Node
-      const activeSignedErr = this.activeNode === 0 ? net.signedErrA : net.signedErrB;
-      const needlePct = 50 + clamp(activeSignedErr / 15, -1, 1) * 46;
       this.ui.vernierNeedle.style.left = `${needlePct.toFixed(1)}%`;
-      const activeAligned = this.activeNode === 0 ? net.sightAOk : net.sightBOk;
       this.ui.vernierNeedle.classList.toggle("locked", activeAligned);
 
-      const ready = net.fullyLocked && net.triggeredSentries.length === 0;
+      const ready = net.fullyLocked && sentryThreat === 0;
       this.ui.btnStrike.classList.toggle("not-ready", !ready);
 
       this.updateTutorialBanner(net);
@@ -2377,13 +2413,13 @@
       ctx.rect(0, 0, WORLD_W, WORLD_H);
       ctx.clip();
 
+      const net = this.evaluateNetwork();
       this.drawAmphitheaterBackground(ctx);
       this.drawChasmAndTerraces(ctx);
       this.drawGoalArch(ctx);
-      this.drawSentries(ctx);
-      this.drawDampeners(ctx);
+      this.drawSentries(ctx, net);
+      this.drawDampeners(ctx, net);
 
-      const net = this.evaluateNetwork();
       this.drawSightlinesAndBridge(ctx, net);
       this.drawTheodolite(ctx, this.nodes[0], net.gA, net.sightAOk);
       this.drawTheodolite(ctx, this.nodes[1], net.gB, net.sightBOk);
@@ -2734,8 +2770,8 @@
       }
     }
 
-    drawDampeners(ctx) {
-      const net = this.evaluateNetwork();
+    drawDampeners(ctx, net) {
+      net = net || this.evaluateNetwork();
       for (const d of this.dampeners) {
         ctx.save();
         // Track line for oscillating dampeners
@@ -2861,8 +2897,8 @@
       }
     }
 
-    drawSentries(ctx) {
-      const net = this.evaluateNetwork();
+    drawSentries(ctx, net) {
+      net = net || this.evaluateNetwork();
       for (const s of this.sentries) {
         const warned = net.triggeredSentries.includes(s);
         const bandColor = s.band === "treble" ? "#ff8c6b" : s.band === "bass" ? "#6ba4ff" : "#ff4d6d";

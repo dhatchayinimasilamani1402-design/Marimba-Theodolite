@@ -1209,3 +1209,26 @@ kbd {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+@media (max-height: 540px) {
+  .hud-panel {
+    padding: 5px 12px;
+  }
+  #hudTop {
+    top: 6px;
+  }
+  #hudBottom {
+    bottom: 6px;
+  }
+  .hud-objective {
+    top: 56px;
+    width: 224px;
+    padding: 7px 10px;
+  }
+  .tutorial-banner {
+    top: 56px;
+  }
+  .marimba-key {
+    height: 36px;
+  }
+}
